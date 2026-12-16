@@ -180,8 +180,12 @@ test("an issue's page adds labels with the same control, a small Add label that 
     return createElement(LabelsChip, { look: 'add', labels: ['bug'], label: typed, onLabel: setTyped, onLabels });
   }
   await act(async () => root.render(createElement(Page)));
-  const add = document.querySelector<HTMLButtonElement>('button[aria-label="Labels: bug. Change labels"]')!;
-  expect(add.textContent).toBe('Add label');
+  // Named by the words it shows, so "Add label" said to voice control finds it (WCAG 2.5.3).
+  const add = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Add label')!;
+  expect(add).toBeTruthy();
+  expect(add.hasAttribute('aria-label')).toBe(false);
+  // A property value's 28 px trigger, as Status and Priority beside it.
+  expect(add.className).toContain('h-7');
   // A button, not a bare field, so a phone's 16 px field rule never makes it grow.
   expect(document.querySelector('input')).toBeNull();
   await act(async () => add.click());

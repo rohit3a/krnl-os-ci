@@ -144,12 +144,13 @@ export default async ({ page, url, state, settle, shot, rpc }) => {
     assert.equal(await rpc('query', 'databases:get', { databaseId }).catch(() => null), null, 'the database is still there');
 
     /* ---- an issue, from its page's "⋯", by its key and title. It has no archive, so the question is
-       "Delete LAU-2 “Book the hall”?", not forever. On a phone the "⋯" opens a sheet of buttons, not a menu. */
+       "Delete LAU-2 “Book the hall”?", not forever. */
     const { id: issueId, key } = await rpc('mutation', 'issues:create', { projectId, title: 'Book the hall' });
     await page.goto(url(`${base}/issues/${issueId}`));
     await settle();
     const more = main.getByRole('button', { name: 'More actions', exact: true });
-    const deleteItem = page.getByRole('menuitem', { name: 'Delete…' }).or(page.getByRole('button', { name: 'Delete…' }));
+    // On a phone the "⋯" opens a sheet; its rows are menu items too.
+    const deleteItem = page.getByRole('menuitem', { name: 'Delete…' });
     await more.click();
     await deleteItem.click();
     // Escape is Cancel: the question closes, nothing goes, and the focus is back on what opened it.

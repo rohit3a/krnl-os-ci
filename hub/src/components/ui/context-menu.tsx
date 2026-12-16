@@ -115,7 +115,8 @@ function ItemBody({ item }: { item: MenuItem }) {
       {Icon && <Icon aria-hidden className={cn(item.danger && 'text-danger-fg')} />}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
       {item.shortcut && (
-        <span className="ml-4 flex shrink-0">
+        // A phone has no keys to press: its menus show none.
+        <span className="ml-4 flex shrink-0 max-md:hidden">
           <ShortcutKeys id={item.shortcut} />
         </span>
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cannotUndo, deleteWords, goesWords, inWords, typesName } from '../src/lib/deleteForever';
+import { SUBJECT_MAX, cannotUndo, deleteWords, goesWords, inWords, typesName } from '../src/lib/deleteForever';
 
 const ARCHIVE = 'This cannot be undone. Archiving can, if you are not sure.';
 
@@ -51,6 +51,18 @@ describe('the question in words', () => {
       button: 'Delete',
       done: 'KS-12 is deleted',
     });
+  });
+
+  it('cuts a long issue title at 80 characters, so the question stays a heading', () => {
+    const long = `${'Plan the venue '.repeat(20)}`.trim();
+    const { title } = deleteWords('issue', 'KS-12', false, long);
+    const said = title.slice('Delete KS-12 “'.length, -'”?'.length);
+    expect(said.length).toBeLessThanOrEqual(SUBJECT_MAX);
+    expect(said.endsWith('…')).toBe(true);
+    expect(long.startsWith(said.slice(0, -1))).toBe(true);
+    // One of exactly 80 is whole.
+    const eighty = 'x'.repeat(SUBJECT_MAX);
+    expect(deleteWords('issue', 'KS-12', false, eighty).title).toBe(`Delete KS-12 “${eighty}”?`);
   });
 
   it('says forever for everything that has an archive, and in an Archive view', () => {

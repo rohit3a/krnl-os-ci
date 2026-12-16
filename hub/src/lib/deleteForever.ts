@@ -46,11 +46,16 @@ export const typesName = (kind: DeleteTarget['kind']) => TYPED.has(kind);
  *  before it can go). An issue has no archive, so deleting one is simply deleting it (spec 3.11, 10.8). */
 export const saysForever = (kind: DeleteTarget['kind'], archived = false) => archived || kind !== 'issue';
 
+/** How much of an issue's title the delete question shows. */
+export const SUBJECT_MAX = 80;
+
 /** The question's title, and its button. `subject` is what a name alone does not say: an issue's title after its key,
  *  "Delete KS-12 “Fix the sign-in loop”?". */
 export function deleteWords(kind: DeleteTarget['kind'], name: string | undefined, archived = false, subject?: string) {
   const forever = saysForever(kind, archived);
-  const named = subject?.trim() ? `${name} “${subject.trim()}”` : name;
+  const said = subject?.trim() ?? '';
+  // A title of up to 300 characters would fill the question: past 80 it is cut, with an ellipsis.
+  const named = said ? `${name} “${said.length > SUBJECT_MAX ? `${said.slice(0, SUBJECT_MAX - 1).trimEnd()}…` : said}”` : name;
   return {
     title:
       name === undefined

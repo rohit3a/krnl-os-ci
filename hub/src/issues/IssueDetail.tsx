@@ -59,6 +59,7 @@ import type { Status } from './meta';
 import { composing, modalOpen, pageKey } from '@/lib/keys';
 import { useListKeys } from '@/lib/useKeys';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { phoneHeaderItems, runRefusal } from './phoneHeader';
 import { IssueGitHub } from '@/github/IssueGitHub';
 import { MergeBanner } from '@/github/MergeBanner';
 import { PanelBoundary } from '@/shell/PanelBoundary';
@@ -287,8 +288,17 @@ function Loaded({
   };
 
   const canRun = atLeast(entry.perms.agents, 'edit');
+  // A phone asks only when the menu needs it; a computer's Assign agent asks for itself.
+  const refused = runRefusal(useRunAvailability(mobile && canRun));
   const others = w.projects.filter((p) => p.project._id !== entry.project._id && p.project.status !== 'archived');
   const more: MenuItemSpec[] = [
+    // On a phone the header's icons are rows here, each with its name (phoneHeader.ts).
+    ...(mobile
+      ? phoneHeaderItems({
+          copyBranch,
+          run: canRun ? { onSelect: () => setRunning(true), blocked: refused } : undefined,
+        })
+      : []),
     {
       id: 'copy-link',
       label: 'Copy link',
@@ -466,12 +476,14 @@ function Loaded({
                 </Hint>
               </div>
             )}
-            <Hint label={`Copy branch name: ${branch}`}>
-              <Button variant="ghost" size="icon-sm" aria-label="Copy branch name" onClick={copyBranch}>
-                <GitBranch />
-              </Button>
-            </Hint>
-            {canRun && <AssignAgentButton onOpen={() => setRunning(true)} />}
+            {!mobile && (
+              <Hint label={`Copy branch name: ${branch}`}>
+                <Button variant="ghost" size="icon-sm" aria-label="Copy branch name" onClick={copyBranch}>
+                  <GitBranch />
+                </Button>
+              </Hint>
+            )}
+            {canRun && !mobile && <AssignAgentButton onOpen={() => setRunning(true)} />}
             <MoreMenu items={more} />
           </div>
         }
@@ -748,11 +760,7 @@ function Loaded({
  * its hint says why.
  */
 export function AssignAgentButton({ onOpen }: { onOpen: () => void }) {
-  const availability = useRunAvailability();
-  const refused =
-    availability && !availability.some((a) => a.access.allowed)
-      ? (availability[0]?.access.reason ?? 'No agent can be started now')
-      : null;
+  const refused = runRefusal(useRunAvailability());
   return (
     <Hint label={refused ?? 'Assign agent'}>
       <Button

@@ -241,7 +241,7 @@ describe('the key column', () => {
     // Every row's key takes the same width: ten mono characters, never less than the spec's 56 px.
     for (const k of keys) {
       expect(k.style.width).toBe('10ch');
-      expect(k.style.minWidth).toBe('56px');
+      expect(k.classList.contains('min-w-14')).toBe(true);
       expect((k.parentElement as HTMLElement).style.width).toBe('max-content');
     }
   });
@@ -269,9 +269,9 @@ describe('My issues', () => {
 });
 
 describe('the Issue keys on the keyboard row', () => {
-  const press = async (key: string) => {
+  const press = async (key: string, repeat = false) => {
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
     });
   };
   /** Moves the keyboard's row down to the row titled `title`. */
@@ -305,7 +305,11 @@ describe('the Issue keys on the keyboard row', () => {
     await press('i');
     expect(update).not.toHaveBeenCalled();
     await moveTo(host, 'Nobody has this one');
+    // A held key repeats before the row updates: only the press counts.
     await press('i');
+    await press('i', true);
+    await press('i', true);
+    expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith({ issueId: 'i2', assigneeId: 'm1' });
   });
 });

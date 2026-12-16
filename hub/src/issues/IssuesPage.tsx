@@ -259,7 +259,8 @@ export function IssuesPage() {
   useEffect(() => {
     if (!cursorRow || !canEdit) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!pageKey(e) || modalOpen() || e.shiftKey) return;
+      // A held key repeats: one press is one change.
+      if (!pageKey(e) || modalOpen() || e.shiftKey || e.repeat) return;
       const key = e.key.toLowerCase();
       const id = cursorRow.issue._id;
       if ((key === 's' || key === 'p') && !mobile) {

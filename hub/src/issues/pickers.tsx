@@ -21,7 +21,7 @@ import { rowAction } from '@/lib/labels';
 import { Button } from '@/components/ui/button';
 
 /** A ghost trigger (spec 3.8): 28 px, text-1 value, the hover and open fills. Compact is a 24 px square for a row. */
-const trigger =
+export const trigger =
   'inline-flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-sm text-foreground transition-colors duration-(--dur-fast) hover:bg-fill-hover hover:duration-0 disabled:pointer-events-none aria-expanded:bg-fill-selected';
 const compactTrigger = 'size-6 justify-center gap-0 px-0';
 /** A property chip in New issue (spec 7): a FilterChip's face (3.6), 24 px, radius 6, a 1px strong edge, 12 px words,

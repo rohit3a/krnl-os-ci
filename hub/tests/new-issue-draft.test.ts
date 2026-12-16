@@ -17,8 +17,11 @@ import {
   DRAFTS_KEPT,
   MOVED,
   MOVED_AWAY,
+  NOT_RESTORED,
   OPEN_ELSEWHERE,
+  SENDING,
   TOO_LONG_TO_KEEP,
+  discardDraft,
   draftPrefix,
   forgetIssueDrafts,
   heldDrafts,
@@ -60,17 +63,28 @@ vi.mock('../src/lib/reportError', () => ({ reportClientError: vi.fn() }));
 const { NewIssueDialog } = await import('../src/issues/NewIssue');
 
 /** Web Locks as a browser keeps them: a lock is held until its holder lets go, `ifAvailable` gets null while another
- *  holds it, and `query` lists what is held. One of these is shared by every tab of a browser. */
+ *  holds it, a plain request waits its turn, and `query` lists what is held. One of these is shared by every tab of a
+ *  browser. A test may mark a lock held by a tab it does not draw (`held.add`). */
 function fakeLocks() {
   const held = new Set<string>();
+  const freed = new Map<string, Promise<void>>();
   const locks: Locks = {
     request: async (name, options, hold) => {
       if (options.ifAvailable && held.has(name)) return hold(null);
+      while (held.has(name)) {
+        const turn = freed.get(name);
+        if (!turn) throw new Error(`${name} is held by the test, and a plain request would wait for ever`);
+        await turn;
+      }
+      let free = () => {};
       held.add(name);
+      freed.set(name, new Promise<void>((resolve) => (free = resolve)));
       try {
         return await hold({ name });
       } finally {
         held.delete(name);
+        freed.delete(name);
+        free();
       }
     },
     query: async () => ({ held: [...held].map((name) => ({ name })) }),
@@ -127,6 +141,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await act(() => root.unmount());
   host.remove();
@@ -143,14 +158,22 @@ const dialog = ({
   memberId = 'm1',
   projectId = 'p1',
   defaults,
-}: { open?: boolean; workspaceId?: string; memberId?: string; projectId?: string; defaults?: Defaults } = {}) =>
+  onOpenChange = () => {},
+}: {
+  open?: boolean;
+  workspaceId?: string;
+  memberId?: string;
+  projectId?: string;
+  defaults?: Defaults;
+  onOpenChange?: (open: boolean) => void;
+} = {}) =>
   createElement(
     MemoryRouter,
     null,
     createElement(
       WorkspaceContext,
       { value: workspaceOf(workspaceId, memberId) },
-      createElement(NewIssueDialog, { projectId: projectId as Id<'projects'>, open, onOpenChange: () => {}, defaults }),
+      createElement(NewIssueDialog, { projectId: projectId as Id<'projects'>, open, onOpenChange, defaults }),
     ),
   );
 
@@ -288,7 +311,7 @@ describe('in the dialog', () => {
 
     await show();
     expect(offer()?.textContent).toContain('Fix the sign-in loop');
-    await act(async () => button('Discard')!.click());
+    await press('Discard');
     expect(kept()).toHaveLength(0);
     // Undo takes Discard's place in the band, inside the dialog, with the focus: a keyboard reaches it there, where a
     // toast outside the dialog's focus trap could not be reached.
@@ -355,9 +378,12 @@ describe('in the dialog', () => {
   });
 
   test('two tabs: each keeps its own, and one still open in the other tab is not offered', async () => {
+    // The clock is pinned, so which draft is newer never rests on how long the test takes.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(DRAFT_MAX_AGE);
     // The other tab is writing an issue now: its draft is kept and its lock held.
     const prefix = draftPrefix('local', 'w1', 'm1');
-    saveDraft(prefix, 'other-tab', draft({ title: 'Written next door', savedAt: Date.now() - 1_000 }));
+    saveDraft(prefix, 'other-tab', draft({ title: 'Written next door', savedAt: DRAFT_MAX_AGE - 1_000 }));
     tab.held.add(lockName(`${prefix}other-tab`));
 
     await show();
@@ -377,7 +403,7 @@ describe('in the dialog', () => {
     tab.held.delete(lockName(`${prefix}other-tab`));
     await show();
     expect(offer()?.textContent).toContain('Written here');
-    await act(async () => button('Discard')!.click());
+    await press('Discard');
     expect(offer()?.textContent).toContain('Draft discarded');
     await show({ open: false });
     await show();
@@ -605,17 +631,12 @@ describe('in the dialog', () => {
   test('a sub-issue dialog offers only drafts under the same issue, and keeps its parent', async () => {
     const prefix = draftPrefix('local', 'w1', 'm1');
     backend.issues = { i7: { issue: { projectId: 'p1' } }, i8: { issue: { projectId: 'p1' } } };
-    saveDraft(prefix, 'plain', draft({ title: 'A plain issue', savedAt: Date.now() }));
-    saveDraft(
-      prefix,
-      'other',
-      draft({ title: 'Under LAU-8', parent: { _id: 'i8', key: 'LAU-8' }, savedAt: Date.now() - 1 }),
-    );
-    saveDraft(
-      prefix,
-      'same',
-      draft({ title: 'Under LAU-7', parent: { _id: 'i7', key: 'LAU-7' }, savedAt: Date.now() - 2 }),
-    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(DRAFT_MAX_AGE);
+    const now = DRAFT_MAX_AGE;
+    saveDraft(prefix, 'plain', draft({ title: 'A plain issue', savedAt: now }));
+    saveDraft(prefix, 'other', draft({ title: 'Under LAU-8', parent: { _id: 'i8', key: 'LAU-8' }, savedAt: now - 1 }));
+    saveDraft(prefix, 'same', draft({ title: 'Under LAU-7', parent: { _id: 'i7', key: 'LAU-7' }, savedAt: now - 2 }));
     await show({ defaults: { parent: { _id: 'i7' as Id<'issues'>, key: 'LAU-7' } } });
     expect(offer()?.textContent).toContain('Under LAU-7');
     await press('Restore');
@@ -679,18 +700,143 @@ describe('in the dialog', () => {
     await show();
     await type(titleField(), 'Fits');
     await type(descField(), 'x'.repeat(50_001));
-    expect(document.body.textContent).toContain('The description is 1 character too long. An issue keeps 50,000.');
+    expect(document.body.textContent).toContain('The description is 1 character too long. Shorten it to 50,000.');
     expect(createButton()?.disabled).toBe(true);
     await createIt();
     expect(backend.create).not.toHaveBeenCalled();
     await type(descField(), 'x'.repeat(50_000));
     await type(titleField(), 't'.repeat(302));
-    expect(document.body.textContent).toContain('The title is 2 characters too long. An issue keeps 300.');
+    expect(document.body.textContent).toContain('The title is 2 characters too long. Shorten it to 300.');
     await type(titleField(), 't'.repeat(300));
     expect(createButton()?.disabled).toBe(false);
     await createIt();
     expect(backend.create).toHaveBeenCalledTimes(1);
     expect((backend.create.mock.calls[0][0].description as string).length).toBe(50_000);
+  });
+
+  test('closed while Create is sending, the draft is restored nowhere, and the dialog opened afresh is left be', async () => {
+    let made: (issue: { id: string; key: string }) => void = () => {};
+    backend.create.mockImplementationOnce(() => new Promise((resolve) => (made = resolve)));
+    const onOpenChange = vi.fn();
+    await show({ onOpenChange });
+    await type(titleField(), 'Made only once');
+    const mine = kept()[0];
+    await createIt();
+    expect(backend.create).toHaveBeenCalledTimes(1);
+    // While it is sent the entry is no draft: closing and opening again, here or next door, offers nothing to restore.
+    expect(localStorage.getItem(mine)).toBe(SENDING);
+    await show({ open: false, onOpenChange });
+    await show({ onOpenChange });
+    expect(offer()).toBeNull();
+    const b = otherTab();
+    await b.show();
+    expect(offers()).toHaveLength(0);
+    await b.close();
+    await type(titleField(), 'The next one');
+    // It is made: its entry goes, and the dialog opened since, with its own draft, stays open.
+    await act(async () => made({ id: 'i1', key: 'LAU-1' }));
+    expect(localStorage.getItem(mine)).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(titleField().value).toBe('The next one');
+    expect(kept().map((k) => localStorage.getItem(k))).toEqual([expect.stringContaining('The next one')]);
+  });
+
+  test('closed while Create is sending and then refused, the draft is written back and offered again', async () => {
+    let refuse: (e: Error) => void = () => {};
+    backend.create.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)));
+    await show();
+    await type(titleField(), 'Not made yet');
+    const mine = kept()[0];
+    await createIt();
+    await show({ open: false });
+    await act(async () => refuse(new Error('Offline')));
+    expect(localStorage.getItem(mine)).toContain('Not made yet');
+    await show();
+    expect(offer()?.textContent).toContain('Not made yet');
+  });
+
+  test('Discard follows Restore: not while another tab has the draft open, and not once it has moved', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    saveDraft(prefix, 'x', draft({ title: 'Open next door' }));
+    await show();
+    // Another tab takes it up after this dialog offered it: Discard leaves it there.
+    tab.held.add(lockName(`${prefix}x`));
+    await press('Discard');
+    expect(offer()?.textContent).toBe(OPEN_ELSEWHERE);
+    expect(button('Undo')).toBeUndefined();
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Open next door');
+    tab.held.clear();
+    localStorage.removeItem(`${prefix}x`);
+
+    // Restored next door before this dialog heard of it: Discard finds it moved, so there is nothing for Undo to put
+    // back as a second copy.
+    saveDraft(prefix, 'y', draft({ title: 'Moved meanwhile' }));
+    await show({ open: false });
+    await show();
+    expect(offer()?.textContent).toContain('Moved meanwhile');
+    localStorage.setItem(`${prefix}y`, MOVED);
+    await press('Discard');
+    expect(offer()?.textContent).toBe(OPEN_ELSEWHERE);
+    expect(button('Undo')).toBeUndefined();
+    expect(localStorage.getItem(`${prefix}y`)).toBe(MOVED);
+  });
+
+  test('Undo puts back the draft as Discard found it', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    saveDraft(prefix, 'x', draft({ title: 'Offered as this' }));
+    await show();
+    // Written again next door (a tab without Web Locks) after it was offered here.
+    saveDraft(prefix, 'x', draft({ title: 'Changed since' }));
+    await press('Discard');
+    expect(localStorage.getItem(`${prefix}x`)).toBeNull();
+    await press('Undo');
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Changed since');
+    expect(offer()?.textContent).toContain('Changed since');
+  });
+
+  test('without Web Locks a change made before the news of a move comes lets the draft go, and never writes over the mark', async () => {
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    await show();
+    await type(titleField(), 'Written in tab A');
+    const mine = kept()[0];
+    // Tab B restores it, and its storage event has not reached this tab yet (a tab in the background, say).
+    localStorage.setItem(mine, MOVED);
+    await type(titleField(), 'Written in tab A, more');
+    // The entry is read before it is written: tab A lets it go, and keeps no copy over the mark.
+    expect(titleField().value).toBe('');
+    expect(offer()?.textContent).toBe(MOVED_AWAY);
+    expect(kept()).toHaveLength(0);
+    expect([null, MOVED]).toContain(localStorage.getItem(mine));
+  });
+
+  test('without Web Locks Create on a draft moved next door makes nothing here', async () => {
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    await show();
+    await type(titleField(), 'Made next door');
+    localStorage.setItem(kept()[0], MOVED);
+    await createIt();
+    expect(backend.create).not.toHaveBeenCalled();
+    expect(offer()?.textContent).toBe(MOVED_AWAY);
+  });
+
+  test('a Restore that fails on the way says so, and changes nothing in the form', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    saveDraft(prefix, 'x', draft({ title: 'Cannot come back' }));
+    await show();
+    // The lock is granted, and the move then fails reading the storage.
+    Object.defineProperty(navigator, 'locks', {
+      value: {
+        ...tab.locks,
+        request: async (_: string, __: unknown, hold: (lock: unknown) => unknown) => {
+          await hold({ name: 'x' });
+          throw new Error('Storage went away');
+        },
+      },
+      configurable: true,
+    });
+    await press('Restore');
+    expect(offer()?.textContent).toBe(NOT_RESTORED);
+    expect(titleField().value).toBe('');
   });
 
   test('the footer stays at the foot of a dialog too short for the form', async () => {
@@ -808,6 +954,66 @@ describe('the store', () => {
     expect(await takeDraft(prefix, 'y', 'a', (d) => d, null)).toMatchObject({ kept: true });
     expect(await takeDraft(prefix, 'y', 'b', (d) => d, null)).toBe('elsewhere');
     expect(localStorage.getItem(`${prefix}b`)).toBeNull();
+  });
+
+  test('a move that fails inside the lock runs once and says so; it is not run again without the lock', async () => {
+    saveDraft(prefix, 'x', draft({ title: 'Once only' }));
+    let runs = 0;
+    const locks: Locks = {
+      request: async (_name, _options, hold) => {
+        await hold({ name: 'x' });
+        runs++;
+        throw new Error('Gone');
+      },
+      query: async () => ({ held: [] }),
+    };
+    await expect(takeDraft(prefix, 'x', 'mine', (d) => d, locks)).rejects.toThrow('Gone');
+    expect(runs).toBe(1);
+    expect(localStorage.getItem(`${prefix}x`)).toBe(MOVED);
+    // A lock that cannot be asked for at all is as no Web Locks: the move runs once, unlocked.
+    saveDraft(prefix, 'y', draft({ title: 'No lock to ask for' }));
+    const broken: Locks = {
+      request: async () => {
+        throw new DOMException('Not allowed', 'SecurityError');
+      },
+      query: async () => ({ held: [] }),
+    };
+    expect(await takeDraft(prefix, 'y', 'b', (d) => d, broken)).toMatchObject({ draft: { title: 'No lock to ask for' } });
+  });
+
+  test('discarding removes a draft once: not while another dialog holds it, and not after it moved', async () => {
+    const { locks, held } = fakeLocks();
+    saveDraft(prefix, 'x', draft({ title: 'Discard me' }));
+    held.add(lockName(`${prefix}x`));
+    expect(await discardDraft(prefix, 'x', locks)).toBe('elsewhere');
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Discard me');
+    held.clear();
+    expect(await discardDraft(prefix, 'x', locks)).toMatchObject({ title: 'Discard me' });
+    expect(localStorage.getItem(`${prefix}x`)).toBeNull();
+    expect(await discardDraft(prefix, 'x', locks)).toBe('elsewhere');
+    localStorage.setItem(`${prefix}y`, MOVED);
+    expect(await discardDraft(prefix, 'y', null)).toBe('elsewhere');
+    expect(localStorage.getItem(`${prefix}y`)).toBe(MOVED);
+  });
+
+  test("a lock waits for its holder to let go, as a browser's does", async () => {
+    const { locks, held } = fakeLocks();
+    const name = lockName(`${prefix}x`);
+    let letGo = () => {};
+    const first = locks.request(name, { mode: 'exclusive' }, () => new Promise<void>((r) => (letGo = r)));
+    await Promise.resolve();
+    let second = false;
+    const next = locks.request(name, { mode: 'exclusive' }, () => {
+      second = true;
+    });
+    await Promise.resolve();
+    expect(second).toBe(false);
+    expect(held.has(name)).toBe(true);
+    letGo();
+    await first;
+    await next;
+    expect(second).toBe(true);
+    expect(held.has(name)).toBe(false);
   });
 
   test('signing out forgets every issue draft, in every home, and nothing else', () => {

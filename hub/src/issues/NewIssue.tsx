@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useConvex, useMutation, useQuery } from 'convex/react';
 import { toast } from 'sonner';
 import { api } from '../../convex/_generated/api';
@@ -28,14 +28,19 @@ import { WorkspaceContext, atLeast } from '@/shell/workspace';
 import {
   type IssueDraft,
   type KeptDraft,
+  type Taken,
   MOVED,
   MOVED_AWAY,
+  NOT_RESTORED,
   OPEN_ELSEWHERE,
   TOO_LONG_TO_KEEP,
+  discardDraft,
   draftPrefix,
   heldDrafts,
   holdDraft,
   listDrafts,
+  markSending,
+  movedAway,
   newDraftId,
   removeDraft,
   saveDraft,
@@ -135,6 +140,14 @@ export function NewIssueDialog({
     return id;
   };
 
+  /** Another tab restored this opening's draft: the form is emptied and starts a draft of its own, and says why. */
+  const letGo = () => {
+    if (prefix) removeDraft(prefix, draftId);
+    reset();
+    setDismissed(true);
+    setBand({ kind: 'note', text: MOVED_AWAY });
+  };
+
   // Each opening starts from the defaults, with any draft to offer already in its band. Set during render, so the
   // first frame shows both and nothing moves down when the offer is found.
   const [wasOpen, setWasOpen] = useState(false);
@@ -143,18 +156,16 @@ export function NewIssueDialog({
     if (open) setBand(firstOffer(reset()));
   }
 
-  const who = people.find((p) => p.id === assignee);
+  // An assignee restored before the people were known is judged once they are: someone who has since left is dropped,
+  // so the issue is not refused. Anyone picked here is in the list already.
+  const assigned = peopleLoaded && assignee && !people.some((p) => p.id === assignee) ? null : assignee;
+  const who = people.find((p) => p.id === assigned);
   const noRun = useNoRun(project, open);
   // A parent kept in a draft may since have been deleted, hidden or moved to another project. Then the issue is made
   // without it rather than refused, since nothing here can take a parent off.
   const parentNow = useQuery(api.issues.get, open && parent ? { issueId: parent._id } : 'skip');
   const under = parentNow === null || (parentNow && parentNow.issue.projectId !== project) ? null : parent;
 
-  // An assignee restored before the people were known: once they are, someone who has since left is dropped, so the
-  // issue is not refused. Anyone picked here is in the list already.
-  useEffect(() => {
-    if (open && peopleLoaded && assignee && !people.some((p) => p.id === assignee)) setAssignee(null);
-  }, [open, peopleLoaded, people, assignee]);
 
   // While open, this opening's draft is held, so another tab does not offer it (newIssueDraft.ts).
   useEffect(() => {
@@ -187,55 +198,54 @@ export function NewIssueDialog({
       if (!e.key?.startsWith(prefix) || (e.storageArea && e.storageArea !== window.localStorage)) return;
       const id = e.key.slice(prefix.length);
       if (id === draftId) {
-        if (e.newValue !== MOVED) return;
-        removeDraft(prefix, draftId);
-        reset();
-        setDismissed(true);
-        setBand({ kind: 'note', text: MOVED_AWAY });
+        if (e.newValue === MOVED) letGo();
       } else if (band?.kind === 'offer' && id === band.found.id) setScan((n) => n + 1);
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-    // `reset` reads only the props and setters of this opening.
+    // `letGo` reads only the props and setters of this opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, prefix, draftId, band]);
 
-  // Everything typed or picked is kept as it changes, until the issue is made or the draft discarded. A save storage
-  // refuses clears the older copy (newIssueDraft.ts), and the dialog says it is not kept.
-  useEffect(() => {
-    if (!open || !touched || !prefix) return;
-    const kept = saveDraft(prefix, draftId, {
+  /** The form as a draft. */
+  const formDraft = useCallback(
+    (): IssueDraft => ({
       savedAt: Date.now(),
       projectId: project,
       title,
       description,
       status,
       priority,
-      assigneeId: assignee,
+      assigneeId: assigned,
       due,
       folderId,
       labels,
       label,
       parent: under,
-    });
-    setUnkept(!kept);
-  }, [
-    open,
-    touched,
-    prefix,
-    draftId,
-    project,
-    title,
-    description,
-    status,
-    priority,
-    assignee,
-    due,
-    folderId,
-    labels,
-    label,
-    under,
-  ]);
+    }),
+    [project, title, description, status, priority, assigned, due, folderId, labels, label, under],
+  );
+
+  // Everything typed or picked is kept as it changes, until the issue is made or the draft discarded. A save storage
+  // refuses clears the older copy (newIssueDraft.ts), and the dialog says it is not kept. Nothing is written while
+  // Create is sending, and the entry is read first: one another tab has restored meanwhile is let go, not written over,
+  // even when the news of it has not come yet.
+  useEffect(() => {
+    if (!open || !touched || !prefix || busy) return;
+    if (movedAway(prefix, draftId)) {
+      letGo();
+      return;
+    }
+    setUnkept(!saveDraft(prefix, draftId, formDraft()));
+    // `letGo` reads only the props and setters of this opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, touched, prefix, draftId, busy, formDraft]);
+
+  // Which opening is showing now, so a create that ends after the dialog was closed, or opened afresh, leaves it be.
+  const showing = useRef<string | null>(null);
+  useEffect(() => {
+    showing.current = open ? draftId : null;
+  }, [open, draftId]);
 
   // The Undo that replaces Discard takes the focus Discard had, so a keyboard reaches it where it is.
   useEffect(() => {
@@ -273,7 +283,13 @@ export function NewIssueDialog({
   const restore = async (found: KeptDraft) => {
     if (!prefix) return;
     // Moved into this opening's entry, unless another tab has it open or restored it first (newIssueDraft.ts).
-    const taken = await takeDraft(prefix, found.id, draftId, fit);
+    let taken: Taken;
+    try {
+      taken = await takeDraft(prefix, found.id, draftId, fit);
+    } catch {
+      setBand({ kind: 'note', text: NOT_RESTORED });
+      return;
+    }
     if (taken === 'elsewhere') {
       setBand({ kind: 'note', text: OPEN_ELSEWHERE });
       return;
@@ -298,10 +314,17 @@ export function NewIssueDialog({
 
   // Discarding offers its Undo in the band, inside the dialog, so a keyboard reaches it: a toast sits outside the
   // dialog, where its focus trap keeps the keys from going.
-  const discard = (found: KeptDraft) => {
+  // Discard follows Restore's rule: not while another tab has the draft open, and not once it has moved. Undo puts back
+  // what was removed, as it was then.
+  const discard = async (found: KeptDraft) => {
     if (!prefix) return;
-    removeDraft(prefix, found.id);
-    setBand({ kind: 'undo', found });
+    let gone: IssueDraft | 'elsewhere';
+    try {
+      gone = await discardDraft(prefix, found.id);
+    } catch {
+      gone = 'elsewhere';
+    }
+    setBand(gone === 'elsewhere' ? { kind: 'note', text: OPEN_ELSEWHERE } : { kind: 'undo', found: { ...found, draft: gone } });
   };
   const undo = (found: KeptDraft) => {
     if (!prefix) return;
@@ -326,8 +349,17 @@ export function NewIssueDialog({
 
   const create = async () => {
     if (!title.trim() || tooLong || busy) return;
+    // Restored in another tab and not heard of yet: that tab has it now.
+    if (prefix && movedAway(prefix, draftId)) {
+      letGo();
+      return;
+    }
     setBusy(true);
     const withTyped = withLabel(labels, label) ?? labels;
+    // While it is sent the entry is no draft, so a close, a reopen or another tab cannot restore it and make it again.
+    const sent = draftId;
+    const copy = touched ? formDraft() : null;
+    if (prefix) markSending(prefix, sent);
     try {
       const r = await createIssue({
         projectId: project,
@@ -336,15 +368,16 @@ export function NewIssueDialog({
         description: description || undefined,
         status,
         priority,
-        assigneeId: assignee ?? undefined,
+        assigneeId: assigned ?? undefined,
         dueDate: due || undefined,
         labels: withTyped.length ? withTyped : undefined,
         parentId: under?._id,
       });
       toast.success(`${r.key} created`);
       // Made: its draft is done with. Creating more starts the next one clean, kept from its first key, and the offer
-      // stays put away.
-      if (prefix) removeDraft(prefix, draftId);
+      // stays put away. A dialog closed meanwhile, or opened afresh, is left as it is.
+      if (prefix) removeDraft(prefix, sent);
+      if (showing.current !== sent) return;
       setTouched(false);
       setUnkept(false);
       if (more) {
@@ -354,6 +387,11 @@ export function NewIssueDialog({
         setLabel('');
       } else onOpenChange(false);
     } catch (e) {
+      // Not made: the draft is written back as it was sent, whether the dialog is still open or not.
+      if (prefix) {
+        if (copy) saveDraft(prefix, sent, copy);
+        else removeDraft(prefix, sent);
+      }
       toast.error(errorText(e));
     } finally {
       setBusy(false);
@@ -409,7 +447,7 @@ export function NewIssueDialog({
                     <Button type="button" size="xs" variant="ghost" onClick={() => void restore(shownBand.found)}>
                       Restore
                     </Button>
-                    <Button type="button" size="xs" variant="ghost" onClick={() => discard(shownBand.found)}>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => void discard(shownBand.found)}>
                       Discard
                     </Button>
                   </>
@@ -492,14 +530,14 @@ export function NewIssueDialog({
           {/* What the person should know before creating: each a line of its own, under the chips. */}
           {titleOver > 0 && (
             <p id="issue-title-over" className="px-5 pb-3 text-xs text-danger-fg">
-              The title is {over(titleOver)} {titleOver === 1 ? 'character' : 'characters'} too long. An issue keeps{' '}
+              The title is {over(titleOver)} {titleOver === 1 ? 'character' : 'characters'} too long. Shorten it to{' '}
               {over(TITLE_MAX)}.
             </p>
           )}
           {descriptionOver > 0 && (
             <p id="issue-desc-over" className="px-5 pb-3 text-xs text-danger-fg">
               The description is {over(descriptionOver)} {descriptionOver === 1 ? 'character' : 'characters'} too long.
-              An issue keeps {over(DESCRIPTION_MAX)}.
+              Shorten it to {over(DESCRIPTION_MAX)}.
             </p>
           )}
           {unkept && <p className="px-5 pb-3 text-xs text-subtle-foreground">{TOO_LONG_TO_KEEP}</p>}

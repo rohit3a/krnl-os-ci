@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Hint } from '@/components/Hint';
 import { composing } from '@/lib/keys';
 import { cn } from '@/lib/utils';
-import { chipTrigger } from './pickers';
+import { chipTrigger, trigger } from './pickers';
 import { LABEL_MAX, LABELS_MAX } from './meta';
 import { withLabel } from './edit';
 
@@ -42,9 +42,9 @@ export function LabelsChip({
     <Popover open={open} onOpenChange={setOpen}>
       {look === 'add' ? (
         <PopoverTrigger
-          render={<Button type="button" variant="ghost" size="xs" />}
-          className="text-muted-foreground"
-          aria-label={labels.length ? `Labels: ${labels.join(', ')}. Change labels` : 'Labels: none. Add a label'}
+          // A property value's trigger, as Status and Priority beside it (spec 7), in the grey of an empty value. Its
+          // name is the words it shows, so "Add label" said aloud finds it; the labels are listed beside it.
+          className={cn(trigger, 'text-subtle-foreground [&_svg]:size-3.5')}
         >
           <Plus aria-hidden />
           Add label

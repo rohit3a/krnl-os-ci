@@ -12,7 +12,11 @@
    the same draft cannot both restore it, since the second finds it moved. Without Web Locks (plain http on a
    self-hosted server, an old WebKit) a dialog cannot tell a draft still open next door from one left behind, so it
    may offer it; restoring still moves it, and the dialog it came from hears of the move (a `storage` event) and lets
-   it go rather than keep a second copy. */
+   it go rather than keep a second copy. A dialog also reads its own entry before each write, so it never writes over
+   the mark when it has not heard yet.
+
+   While Create is sending, the entry holds SENDING, which is no draft, so closing the dialog mid-send frees nothing to
+   restore: the issue is never made twice from one draft. If the create fails, the draft is written back. */
 import { homeScopedKey } from '@/homes/scope';
 import { DESCRIPTION_MAX } from './limits';
 
@@ -53,10 +57,13 @@ export const DRAFT_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 export const DRAFTS_KEPT = 10;
 /** What a moved draft's entry holds until it is cleared away: the dialog it was open in reads it as "let it go". */
 export const MOVED = '{"moved":true}';
+/** What a draft's entry holds while its issue is being made: not a draft, so it is offered and restored nowhere. */
+export const SENDING = '{"sending":true}';
 
 /** What the dialog says when a draft is in another tab already, was taken from it by another, or cannot be kept. */
 export const OPEN_ELSEWHERE = 'This draft is open in another tab';
-export const MOVED_AWAY = 'This draft was restored in another tab';
+export const MOVED_AWAY = 'This draft moved to another tab';
+export const NOT_RESTORED = 'This draft could not be restored';
 export const TOO_LONG_TO_KEEP = 'This draft is too long to keep on this device';
 
 /** What every draft key for this person in this workspace, in this home, starts with. */
@@ -86,7 +93,8 @@ export function browserLocks(): Locks | null {
   }
 }
 
-/** No more than an issue can hold: the server keeps no more of either, so a longer copy only fills the storage. */
+/** Both are cut to the description's limit, past which an issue keeps nothing, so a longer copy only fills the storage.
+ *  A title is kept past its own 300, so the dialog can still say how far over it is. */
 const fitted = (d: IssueDraft): IssueDraft => ({
   ...d,
   title: d.title.slice(0, DESCRIPTION_MAX),
@@ -113,6 +121,25 @@ export function removeDraft(prefix: string, id: string, storage = store()) {
     storage?.removeItem(prefix + id);
   } catch {
     // Nothing to remove.
+  }
+}
+
+/** Whether another tab has restored this entry, so the dialog writing it must let it go and not write over the mark. */
+export function movedAway(prefix: string, id: string, storage = store()) {
+  try {
+    return storage?.getItem(prefix + id) === MOVED;
+  } catch {
+    return false;
+  }
+}
+
+/** Marks an entry as being made into an issue (SENDING), so no dialog offers or restores it meanwhile. */
+export function markSending(prefix: string, id: string, storage = store()) {
+  try {
+    storage?.setItem(prefix + id, SENDING);
+  } catch {
+    // Storage full: the entry goes instead, which frees nothing to restore either.
+    removeDraft(prefix, id, storage);
   }
 }
 
@@ -216,6 +243,25 @@ export function holdDraft(prefix: string, id: string, locks: Locks | null = brow
   return release;
 }
 
+/**
+ * Runs `work` under the lock on one entry, taken only if nobody holds it; `refused` when somebody does. Without Web
+ * Locks, or when the lock cannot be asked for at all, `work` runs as it is. It never runs twice.
+ */
+async function claim<T>(name: string, locks: Locks | null, work: () => T, refused: T): Promise<T> {
+  if (!locks) return work();
+  let ran = false;
+  try {
+    return await locks.request(name, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+      if (!lock) return refused;
+      ran = true;
+      return work();
+    });
+  } catch (e) {
+    if (ran) throw e;
+    return work();
+  }
+}
+
 /** What restoring a draft came to. `kept` is false when its copy could not be stored here (storage full). */
 export type Taken = { draft: IssueDraft; kept: boolean } | 'elsewhere';
 
@@ -223,6 +269,7 @@ export type Taken = { draft: IssueDraft; kept: boolean } | 'elsewhere';
  * Moves the draft at `from` into this dialog's entry `to`, as `fit` makes it fit here. Under the lock on `from`, taken
  * only if nobody holds it, and only while `from` is still a draft: otherwise another dialog has it, and it is
  * 'elsewhere'. `from` is then marked as moved, so a dialog it was still open in, in a tab without Web Locks, lets it go.
+ * A crash between the two writes would leave both copies; marking it moved first would risk losing it instead.
  */
 export async function takeDraft(
   prefix: string,
@@ -244,15 +291,26 @@ export async function takeDraft(
     }
     return { draft, kept };
   };
-  if (!locks) return move();
-  try {
-    return await locks.request(lockName(prefix + from), { mode: 'exclusive', ifAvailable: true }, (lock) =>
-      lock ? move() : 'elsewhere',
-    );
-  } catch {
-    // The lock could not be asked for at all: as without Web Locks.
-    return move();
-  }
+  return claim(lockName(prefix + from), locks, move, 'elsewhere' as const);
+}
+
+/**
+ * Forgets the draft at `id`, as Discard does, under the same rule as restoring: not while another dialog holds it, and
+ * not once it has moved. Gives what was removed, as it was stored, for Undo to put back.
+ */
+export async function discardDraft(
+  prefix: string,
+  id: string,
+  locks: Locks | null = browserLocks(),
+  storage = store(),
+): Promise<IssueDraft | 'elsewhere'> {
+  const drop = (): IssueDraft | 'elsewhere' => {
+    const found = parseDraft(storage?.getItem(prefix + id) ?? null);
+    if (!found || isBlank(found)) return 'elsewhere';
+    removeDraft(prefix, id, storage);
+    return found;
+  };
+  return claim(lockName(prefix + id), locks, drop, 'elsewhere' as const);
 }
 
 /** Every issue draft kept in this browser, for every home, workspace and person: what signing out forgets. */

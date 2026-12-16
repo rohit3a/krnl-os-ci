@@ -38,3 +38,22 @@ test('signing out removes every kept issue draft and leaves the rest', async () 
   expect(assign).toHaveBeenCalledWith('/');
   await act(() => root.unmount());
 });
+
+test('a session that ends on its own keeps the drafts, so signing back in finds the typing', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const key = `${draftPrefix('local', 'w1', 'm1')}a`;
+  localStorage.setItem(key, '{"savedAt":1,"projectId":"p1","title":"Half written"}');
+  let auth: ReturnType<typeof useAuth> | undefined;
+  function Probe() {
+    auth = useAuth();
+    return null;
+  }
+  // The server answers the token refresh with no one signed in: the session has expired.
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(createElement(AuthProvider, null, createElement(Probe))));
+  await act(async () => void (await auth!.getAccessToken()));
+  expect(auth!.isLoading).toBe(false);
+  expect(auth!.user).toBeNull();
+  expect(localStorage.getItem(key)).toContain('Half written');
+  await act(() => root.unmount());
+});

@@ -145,7 +145,7 @@ export function SubIssues({
                 title={<span className={cn(closed(c.status) && 'text-subtle-foreground')}>{c.title}</span>}
                 lead={[<StatusIcon key="s" status={c.status} />, <IssueKey key="k" k={c.key} chars={chars} />]}
                 // On a phone a sub-issue with nobody on it keeps no empty place for an avatar: its title has the room,
-                // as in the issues list (spec 7). On a computer the avatar column stays (spec 3.1, fixed trailing
+                // as in the issues list (audit F52). On a computer the avatar column stays (spec 3.1, fixed trailing
                 // columns), so every row's title stops at the same place, as the issues list's rows do.
                 trailing={
                   c.assignee
