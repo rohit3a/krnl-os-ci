@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 
 /**
  * F40: at phone width a wide table scrolls inside its own box. A fade on the right edge alone
@@ -37,7 +37,7 @@ function rule(block: string, ...selectors: string[]) {
 }
 
 describe('a wide table at phone width shows that it scrolls', () => {
-  const phone = media('max-width: 639px');
+  const phone = media('max-width: 767px');
   const more = ":has(> .tableWrapper[data-more='true'])";
 
   it('fades the right edge while there is more table', () => {
@@ -54,6 +54,7 @@ describe('a wide table at phone width shows that it scrolls', () => {
     expect(shared).toMatch(/position:\s*absolute/);
     expect(shared).toMatch(/right:\s*\d+px/);
     expect(shared).toMatch(/pointer-events:\s*none/);
+    expect(shared).toMatch(/transition:\s*none/);
     expect(rule(phone, `${block}${more}::after`)).toMatch(/border-radius:\s*9999px/);
     expect(rule(phone, `${block}${more}::before`)).toMatch(/mask:.*var\(--table-more-arrow\)/);
     expect(rule(phone, '.document-editor')).toMatch(/--table-more-arrow:\s*url\("data:image\/svg\+xml/);
@@ -66,4 +67,11 @@ describe('a wide table at phone width shows that it scrolls', () => {
     expect(cues.length).toBeGreaterThan(0);
     for (const s of cues) expect(s).toContain("[data-more='true']");
   });
+});
+
+test("the cue covers every width mobile.css treats as a phone, so its table label never shows as well", () => {
+  const mobile = readFileSync(new URL('../src/mobile.css', import.meta.url), 'utf8');
+  const query = '(max-width: 767px), (max-height: 500px) and (pointer: coarse)';
+  expect(mobile).toContain(`@media ${query}`);
+  expect(css).toContain(`@media ${query}`);
 });

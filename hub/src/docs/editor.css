@@ -223,7 +223,8 @@
   scroll-margin-top: 4.5rem;
 }
 
-@media (max-width: 639px) {
+/* The phone widths of mobile.css, so its own table label never shows beside this cue. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .document-editor .tableWrapper {
     border: 0;
     border-radius: 0;
@@ -250,12 +251,15 @@
   .document-editor .bn-block-content[data-content-type='table']:has(> .tableWrapper[data-more='true'])::before {
     content: '';
     position: absolute;
-    top: 50%;
+    /* Near the top on a tall table, so it shows while the first rows do. */
+    top: min(50%, 6rem);
     right: 4px;
     width: 24px;
     height: 24px;
     margin: -12px 0 0;
     pointer-events: none;
+    /* BlockNote animates a block's ::before; the arrow and its disc appear together. */
+    transition: none;
   }
   .document-editor .bn-block-content[data-content-type='table']:has(> .tableWrapper[data-more='true'])::after {
     z-index: 1;
