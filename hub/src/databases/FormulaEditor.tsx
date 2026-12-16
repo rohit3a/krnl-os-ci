@@ -49,10 +49,8 @@ export function FormulaEditor({
   };
   const partial = formula.expression.match(/prop\(["']?([^"']*)$/)?.[1] ?? '';
   // An empty expression is not wrong yet: the problem shows once something has been typed. The editor's own check
-  // answers at once and names a missing property, which the server refuses on save; the preview's error covers the rest.
-  const error = formula.expression.trim()
-    ? (formulaProblem(property, properties) ?? preview?.error)
-    : undefined;
+  // answers at once, so a fixed expression never shows the error the preview had for the one before it.
+  const error = formula.expression.trim() ? formulaProblem(property, properties) : undefined;
   // The preview runs the expression on a few rows, so it has nothing to show until the expression works.
   const working = !!formula.expression.trim() && !error && !preview?.error;
   return (
