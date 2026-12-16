@@ -595,9 +595,9 @@ async fn once_waits_for_a_run_it_is_still_starting() {
         let runner = runner.clone();
         async move { runner.run_loop().await }
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    // Claimed, not started yet: it holds krnld from being replaced already.
-    assert_eq!((runner.active(), slow.works.load(Ordering::SeqCst)), (0, 1));
+    // Claimed, not started yet (the launch takes 300 ms): it holds krnld from being replaced already.
+    eventually("the run is claimed", || slow.works.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(runner.active(), 0);
     tokio::time::timeout(Duration::from_secs(10), looping).await.unwrap().unwrap().unwrap();
     assert_eq!(*slow.ended.lock().unwrap(), ["r1"]);
     assert_eq!((runner.busy(), slow.works.load(Ordering::SeqCst)), (0, 0));
