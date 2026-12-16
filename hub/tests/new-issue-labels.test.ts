@@ -164,3 +164,33 @@ test('past two labels the chip shows a count, so it keeps near one width; its na
   expect(labelsChip().textContent).toBe('docs, urgent +1');
   expect(labelsChip().getAttribute('aria-label')).toBe('Labels: docs, urgent, launch. Change labels');
 });
+
+test('at ten labels the field gives way to a line that says what is full', async () => {
+  for (let i = 1; i <= 10; i++) await addLabel(`l${i}`);
+  expect(labelField()).toBeNull();
+  expect(document.body.textContent).toContain('10 labels at most');
+});
+
+test("an issue's page adds labels with the same control, a small Add label that keeps its size on a phone", async () => {
+  const { LabelsChip } = await import('../src/issues/LabelsChip');
+  const onLabels = vi.fn();
+  const { useState } = await import('react');
+  function Page() {
+    const [typed, setTyped] = useState('');
+    return createElement(LabelsChip, { look: 'add', labels: ['bug'], label: typed, onLabel: setTyped, onLabels });
+  }
+  await act(async () => root.render(createElement(Page)));
+  const add = document.querySelector<HTMLButtonElement>('button[aria-label="Labels: bug. Change labels"]')!;
+  expect(add.textContent).toBe('Add label');
+  // A button, not a bare field, so a phone's 16 px field rule never makes it grow.
+  expect(document.querySelector('input')).toBeNull();
+  await act(async () => add.click());
+  await type(labelField(), 'ui');
+  await enter(labelField());
+  expect(onLabels).toHaveBeenCalledWith(['bug', 'ui']);
+  // The page uses it in place of its own field.
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../src/issues/IssueDetail.tsx', import.meta.url), 'utf8');
+  expect(page).toContain('<LabelsChip');
+  expect(page).not.toContain('placeholder="Add label"');
+});

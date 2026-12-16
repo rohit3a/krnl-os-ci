@@ -22,7 +22,6 @@ import { toast } from 'sonner';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Hint } from '@/components/Hint';
 import { TitleField } from '@/components/TitleField';
@@ -50,11 +49,12 @@ import { FolderPicker } from '@/folders/FolderUI';
 import { useFileItem, useFolders } from '@/folders/model';
 import { IssuePins } from '@/devmode/IssuePins';
 import { DescriptionHistory } from './DescriptionHistory';
-import { LABEL_MAX, LABELS_MAX, STATUSES } from './meta';
+import { LABELS_MAX, STATUSES } from './meta';
 import { IssueReviews, useReviewState } from './IssueReviews';
 import { CloseParentDialog, IssueChecklist, ParentField, SubIssues } from './IssueFamily';
 import { IssueTriage } from './IssueTriage';
-import { titleToSave, withLabel } from './edit';
+import { titleToSave } from './edit';
+import { LabelsChip } from './LabelsChip';
 import type { Status } from './meta';
 import { composing, modalOpen, pageKey } from '@/lib/keys';
 import { useListKeys } from '@/lib/useKeys';
@@ -402,26 +402,17 @@ function Loaded({
           </span>
         ))}
         {canEdit && issue.labels.length >= LABELS_MAX && (
-          <span className="text-xs text-subtle-foreground">{LABELS_MAX} at most</span>
+          <span className="text-xs text-subtle-foreground">{LABELS_MAX} labels at most</span>
         )}
         {canEdit && issue.labels.length < LABELS_MAX && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const labels = withLabel(issue.labels, label);
-              if (labels) void set({ labels });
-              setLabel('');
-            }}
-          >
-            <Input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              maxLength={LABEL_MAX}
-              placeholder="Add label"
-              aria-label={`Add label, up to ${LABEL_MAX} characters`}
-              className="h-7 w-28 border-transparent bg-transparent px-2 text-sm hover:border-border-strong"
-            />
-          </form>
+          // The New issue control, so it keeps its size at any width rather than taking a phone field's 16 px.
+          <LabelsChip
+            look="add"
+            labels={issue.labels}
+            label={label}
+            onLabel={setLabel}
+            onLabels={(labels) => void set({ labels })}
+          />
         )}
       </Property>
     </dl>
@@ -720,6 +711,7 @@ function Loaded({
       />
       <DeleteForeverDialog
         target={{ kind: 'issue', id: issue._id }}
+        subject={issue.title}
         open={deleting}
         onOpenChange={setDeleting}
         onDeleted={() => navigate(back)}

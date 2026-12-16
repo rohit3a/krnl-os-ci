@@ -19,6 +19,8 @@ import { errorText } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import { checklistOf, plainItem } from '../../shared/checklist';
 import { NewIssueDialog } from './NewIssue';
+import { IssueKey, KEY_COLUMN, keyChars } from './IssueKey';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { StatusIcon, type Status } from './meta';
 import { Ago } from '@/lib/Ago';
 
@@ -122,6 +124,8 @@ export function SubIssues({
 }) {
   const kids = useQuery(api.issues.children, issue.children ? { issueId: issue._id } : 'skip');
   const counts = issue.children;
+  const mobile = useIsMobile();
+  const chars = keyChars((kids ?? []).map((c) => c.key));
   return (
     <>
       {counts && counts.total > 0 && kids && kids.length > 0 && (
@@ -132,7 +136,7 @@ export function SubIssues({
               {counts.done}/{counts.total}
             </span>
           </div>
-          <List aria-label={`Sub-issues of ${issueKey}`} columns={['14px', '56px']} trailingColumns={['20px']}>
+          <List aria-label={`Sub-issues of ${issueKey}`} columns={['14px', KEY_COLUMN]} trailingColumns={['20px']}>
             {kids.map((c) => (
               <ListRow
                 key={c._id}
@@ -140,11 +144,11 @@ export function SubIssues({
                 title={<span className={cn(closed(c.status) && 'text-subtle-foreground')}>{c.title}</span>}
                 lead={[
                   <StatusIcon key="s" status={c.status} />,
-                  <span key="k" className="font-mono text-xs text-subtle-foreground tabular-nums">
-                    {c.key}
-                  </span>,
+                  <IssueKey key="k" k={c.key} chars={chars} />,
                 ]}
-                // A sub-issue with nobody on it keeps no empty place for an avatar: its title has the room.
+                // On a phone a sub-issue with nobody on it keeps no empty place for an avatar: its title has the room,
+                // as in the issues list (spec 7). On a computer the avatar column stays (spec 3.1, fixed trailing
+                // columns), so every row's title stops at the same place, as the issues list's rows do.
                 trailing={
                   c.assignee
                     ? [
@@ -156,7 +160,9 @@ export function SubIssues({
                           size="sm"
                         />,
                       ]
-                    : undefined
+                    : mobile
+                      ? undefined
+                      : [null]
                 }
               />
             ))}

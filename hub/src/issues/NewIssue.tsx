@@ -1,6 +1,5 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useConvex, useMutation, useQuery } from 'convex/react';
-import { Tag, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
@@ -10,8 +9,6 @@ import { Kbd } from '@/components/ui/kbd';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Hint } from '@/components/Hint';
 import { useMentionables } from '@/chat/Composer';
 import { RunConfirm } from '@/chat/RunConfirm';
 import { asksBeforeAssigning, skipAgents, skippedAgents } from '@/chat/confirmAgents';
@@ -20,14 +17,18 @@ import { errorText } from '@/lib/errors';
 import { FolderPicker } from '@/folders/FolderUI';
 import { AssigneePicker, PriorityPicker, StatusPicker, chipTrigger } from './pickers';
 import type { Status } from './meta';
-import { LABEL_MAX, LABELS_MAX, STATUSES } from './meta';
+import { STATUSES } from './meta';
+import { DESCRIPTION_MAX, TITLE_MAX } from './limits';
 import { withLabel } from './edit';
+import { LabelsChip } from './LabelsChip';
 import { composing, isMac } from '@/lib/keys';
 import { cn } from '@/lib/utils';
 import { DateField } from '@/components/DateField';
 import { WorkspaceContext, atLeast } from '@/shell/workspace';
 import {
+  type IssueDraft,
   type KeptDraft,
+  MOVED,
   draftPrefix,
   heldDrafts,
   holdDraft,
@@ -35,11 +36,21 @@ import {
   newDraftId,
   removeDraft,
   saveDraft,
+  takeDraft,
 } from './newIssueDraft';
 
 /** The fields drop their box: the dialog is the field (spec 7, New issue). They keep 8 px inside, pulled back by a
  *  negative margin, so their text lines up with the dialog's and the keyboard ring has room round the words. */
 const BARE = '-mx-2 w-auto rounded-md border-0 bg-transparent px-2 hover:border-0';
+
+/** What the band under the heading holds: a draft offered back, the Undo of one just discarded, or a word about one. */
+type Band = { kind: 'offer'; found: KeptDraft } | { kind: 'undo'; found: KeptDraft } | { kind: 'note'; text: string };
+
+export const OPEN_ELSEWHERE = 'This draft is open in another tab';
+export const MOVED_AWAY = 'This draft was restored in another tab';
+export const TOO_LONG_TO_KEEP = 'This draft is too long to keep on this device';
+
+const over = (n: number) => n.toLocaleString('en-GB');
 
 export function NewIssueDialog({
   projectId,
@@ -62,16 +73,32 @@ export function NewIssueDialog({
   const createIssue = useMutation(api.issues.create);
   const people = useMentionables();
   const w = useContext(WorkspaceContext);
+  // Whether the people who can be assigned are known yet: until then an assignee kept in a draft is not judged.
+  const peopleLoaded = useQuery(api.members.mentionable, w ? { workspaceId: w.workspace._id } : 'skip') !== undefined;
   const client = useConvex();
   // Drafts are kept per home, workspace and person (newIssueDraft.ts). Outside a workspace nothing is kept.
   const prefix = w ? draftPrefix(client.homeId, w.workspace._id, w.me._id) : null;
+  // A dialog opened with its subject already in it (a title or a description passed in) offers no draft over it. A
+  // sub-issue dialog offers only drafts of a sub-issue of the same issue, so restoring never changes the parent.
+  const offerable = (d: IssueDraft) =>
+    !defaults?.title && !defaults?.description && (!defaults?.parent || d.parent?._id === defaults.parent._id);
+  /** The newest draft that may be offered here, read without writing, so it can be drawn with the dialog. */
+  const firstOffer = (own: string): Band | null => {
+    if (!prefix) return null;
+    const found = listDrafts(prefix, { skip: new Set([own]), prune: false }).find((k) => offerable(k.draft));
+    return found ? { kind: 'offer', found } : null;
+  };
   // Where the issue goes: where the dialog was opened, or the project of a draft restored here.
   const [project, setProject] = useState(projectId);
   const [parent, setParent] = useState(defaults?.parent ?? null);
   // This opening's own draft, and whether anything was typed or picked in it yet.
   const [draftId, setDraftId] = useState(newDraftId);
   const [touched, setTouched] = useState(false);
-  const [offer, setOffer] = useState<KeptDraft | null>(null);
+  const [band, setBand] = useState<Band | null>(null);
+  // Typing or picking puts the offer away for this opening, Create more included.
+  const [dismissed, setDismissed] = useState(false);
+  // Storage refused the last save: what is typed here is not kept on this device.
+  const [unkept, setUnkept] = useState(false);
   const [scan, setScan] = useState(0);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -86,27 +113,35 @@ export function NewIssueDialog({
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<{ open: boolean; n: number } | null>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
 
-  // Each opening starts from the defaults. Set during render, so the first frame already shows them.
+  /** The form as a fresh opening has it. */
+  const reset = () => {
+    const id = newDraftId();
+    setProject(projectId);
+    setParent(defaults?.parent ?? null);
+    setDraftId(id);
+    setTouched(false);
+    setDismissed(false);
+    setUnkept(false);
+    setTitle(defaults?.title ?? '');
+    setDescription(defaults?.description ?? '');
+    setStatus(defaults?.status ?? 'todo');
+    setPriority(0);
+    setAssignee(null);
+    setDue('');
+    setFolderId(defaults?.folderId ?? null);
+    setLabels([]);
+    setLabel('');
+    return id;
+  };
+
+  // Each opening starts from the defaults, with any draft to offer already in its band. Set during render, so the
+  // first frame shows both and nothing moves down when the offer is found.
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setProject(projectId);
-      setParent(defaults?.parent ?? null);
-      setDraftId(newDraftId());
-      setTouched(false);
-      setOffer(null);
-      setTitle(defaults?.title ?? '');
-      setDescription(defaults?.description ?? '');
-      setStatus(defaults?.status ?? 'todo');
-      setPriority(0);
-      setAssignee(null);
-      setDue('');
-      setFolderId(defaults?.folderId ?? null);
-      setLabels([]);
-      setLabel('');
-    }
+    if (open) setBand(firstOffer(reset()));
   }
 
   const who = people.find((p) => p.id === assignee);
@@ -116,27 +151,61 @@ export function NewIssueDialog({
   const parentNow = useQuery(api.issues.get, open && parent ? { issueId: parent._id } : 'skip');
   const under = parentNow === null || (parentNow && parentNow.issue.projectId !== project) ? null : parent;
 
+  // An assignee restored before the people were known: once they are, someone who has since left is dropped, so the
+  // issue is not refused. Anyone picked here is in the list already.
+  useEffect(() => {
+    if (open && peopleLoaded && assignee && !people.some((p) => p.id === assignee)) setAssignee(null);
+  }, [open, peopleLoaded, people, assignee]);
+
   // While open, this opening's draft is held, so another tab does not offer it (newIssueDraft.ts).
   useEffect(() => {
     if (open && prefix) return holdDraft(prefix, draftId);
   }, [open, prefix, draftId]);
 
-  // A draft left by a reload, a crash or a close is offered back: the newest one nobody is still writing.
+  // The offer drawn with the dialog is checked against the locks, and old entries are cleared away: one another tab
+  // is still writing is not offered (newIssueDraft.ts).
   useEffect(() => {
     if (!open || !prefix) return;
     let live = true;
     void heldDrafts(prefix).then((held) => {
-      if (live) setOffer(listDrafts(prefix, new Set([...held, draftId]))[0] ?? null);
+      if (!live) return;
+      const found = listDrafts(prefix, { skip: new Set([...held, draftId]) }).find((k) => offerable(k.draft));
+      setBand((b) => (!b || b.kind === 'offer' ? (found ? { kind: 'offer', found } : null) : b));
     });
     return () => {
       live = false;
     };
+    // `offerable` reads `defaults`, which is fixed for an opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, prefix, draftId, scan]);
 
-  // Everything typed or picked is kept as it changes, until the issue is made or the draft discarded.
+  // Another tab moving or clearing a draft is heard here. Ours moved (restored in a tab without Web Locks, where it
+  // could be offered while open here): it is let go, so the one issue is not kept, or made, twice. The one offered
+  // here moved or went: the offer is looked for again.
+  useEffect(() => {
+    if (!open || !prefix) return;
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key?.startsWith(prefix) || (e.storageArea && e.storageArea !== window.localStorage)) return;
+      const id = e.key.slice(prefix.length);
+      if (id === draftId) {
+        if (e.newValue !== MOVED) return;
+        removeDraft(prefix, draftId);
+        reset();
+        setDismissed(true);
+        setBand({ kind: 'note', text: MOVED_AWAY });
+      } else if (band?.kind === 'offer' && id === band.found.id) setScan((n) => n + 1);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+    // `reset` reads only the props and setters of this opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, prefix, draftId, band]);
+
+  // Everything typed or picked is kept as it changes, until the issue is made or the draft discarded. A save storage
+  // refuses clears the older copy (newIssueDraft.ts), and the dialog says it is not kept.
   useEffect(() => {
     if (!open || !touched || !prefix) return;
-    saveDraft(prefix, draftId, {
+    const kept = saveDraft(prefix, draftId, {
       savedAt: Date.now(),
       projectId: project,
       title,
@@ -150,6 +219,7 @@ export function NewIssueDialog({
       label,
       parent: under,
     });
+    setUnkept(!kept);
   }, [
     open,
     touched,
@@ -168,31 +238,48 @@ export function NewIssueDialog({
     under,
   ]);
 
-  /** Marks the form as written in, so it is kept from now on. */
+  // The Undo that replaces Discard takes the focus Discard had, so a keyboard reaches it where it is.
+  useEffect(() => {
+    if (band?.kind === 'undo') undoButton.current?.focus();
+  }, [band]);
+
+  /** Marks the form as written in, so it is kept from now on, and puts the band away. */
   const edit =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
       setTouched(true);
+      setDismissed(true);
+      setBand(null);
       set(value);
     };
 
-  const restore = (found: KeptDraft) => {
-    if (!prefix) return;
-    const d = found.draft;
+  /** A draft as it can be filed from here. */
+  const fit = (d: IssueDraft): IssueDraft => {
     // Back into its own project when it may still be filed there; otherwise here, without the folder and parent of a
     // project it can no longer reach.
     const there = w?.projects.find((p) => p.project._id === d.projectId && atLeast(p.perms.issues, 'edit'));
-    // Someone who has since left, or a folder since deleted or hidden, is dropped too: the issue would be refused.
+    // A folder since deleted or hidden is dropped too: the issue would be refused. Someone who has since left is
+    // dropped once the people are known (above).
     const folderThere = w?.folders.some((f) => f._id === d.folderId && f.projectId === d.projectId);
-    const folderId = there && folderThere ? d.folderId : null;
-    const next = {
+    return {
       ...d,
       projectId: there ? d.projectId : projectId,
-      folderId,
-      parent: there ? d.parent : null,
-      assigneeId: people.some((p) => p.id === d.assigneeId) ? d.assigneeId : null,
+      folderId: there && folderThere ? d.folderId : null,
+      parent: defaults?.parent ?? (there ? d.parent : null),
+      assigneeId: !peopleLoaded || people.some((p) => p.id === d.assigneeId) ? d.assigneeId : null,
       status: (STATUSES as readonly string[]).includes(d.status) ? d.status : 'todo',
     };
+  };
+
+  const restore = async (found: KeptDraft) => {
+    if (!prefix) return;
+    // Moved into this opening's entry, unless another tab has it open or restored it first (newIssueDraft.ts).
+    const taken = await takeDraft(prefix, found.id, draftId, fit);
+    if (taken === 'elsewhere') {
+      setBand({ kind: 'note', text: OPEN_ELSEWHERE });
+      return;
+    }
+    const next = taken.draft;
     setProject(next.projectId as Id<'projects'>);
     setTitle(next.title);
     setDescription(next.description);
@@ -205,40 +292,41 @@ export function NewIssueDialog({
     setLabel(next.label);
     setParent(next.parent as typeof parent);
     setTouched(true);
-    setOffer(null);
-    // It becomes this opening's draft: written here first, and the old entry goes only once that copy is kept.
-    if (saveDraft(prefix, draftId, { ...next, savedAt: Date.now() })) removeDraft(prefix, found.id);
+    setDismissed(true);
+    setBand(null);
+    setUnkept(!taken.kept);
   };
 
+  // Discarding offers its Undo in the band, inside the dialog, so a keyboard reaches it: a toast sits outside the
+  // dialog, where its focus trap keeps the keys from going.
   const discard = (found: KeptDraft) => {
     if (!prefix) return;
     removeDraft(prefix, found.id);
-    setOffer(null);
-    // An older one, if any, is offered next.
-    setScan((n) => n + 1);
-    toast('Draft discarded', {
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          saveDraft(prefix, found.id, found.draft);
-          setScan((n) => n + 1);
-        },
-      },
-    });
+    setBand({ kind: 'undo', found });
   };
+  const undo = (found: KeptDraft) => {
+    if (!prefix) return;
+    saveDraft(prefix, found.id, found.draft);
+    setBand({ kind: 'offer', found });
+  };
+
+  const titleOver = title.trim().length - TITLE_MAX;
+  const descriptionOver = description.length - DESCRIPTION_MAX;
+  // Longer than the server keeps: it would be cut without a word, so it is not sent until it fits.
+  const tooLong = titleOver > 0 || descriptionOver > 0;
 
   /** Creating an issue assigned to an agent starts a run of it, so that asks first. */
   const submit = () => {
     // While it asks, the form is not submitted again: an Enter that lands on Create issue before the
     // question takes focus would otherwise open it afresh.
-    if (!title.trim() || busy || asking?.open) return;
+    if (!title.trim() || tooLong || busy || asking?.open) return;
     if (asksBeforeAssigning(who, undefined, skippedAgents(), noRun))
       setAsking((a) => ({ open: true, n: (a?.n ?? 0) + 1 }));
     else void create();
   };
 
   const create = async () => {
-    if (!title.trim() || busy) return;
+    if (!title.trim() || tooLong || busy) return;
     setBusy(true);
     const withTyped = withLabel(labels, label) ?? labels;
     try {
@@ -255,9 +343,11 @@ export function NewIssueDialog({
         parentId: under?._id,
       });
       toast.success(`${r.key} created`);
-      // Made: its draft is done with. Creating more starts the next one clean, kept from its first key.
+      // Made: its draft is done with. Creating more starts the next one clean, kept from its first key, and the offer
+      // stays put away.
       if (prefix) removeDraft(prefix, draftId);
       setTouched(false);
+      setUnkept(false);
       if (more) {
         setTitle('');
         setDescription('');
@@ -281,6 +371,7 @@ export function NewIssueDialog({
     : project !== projectId && here
       ? `New issue in ${here}`
       : 'New issue';
+  const shownBand = band && (band.kind === 'note' || !dismissed || band.kind === 'undo') ? band : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -303,24 +394,43 @@ export function NewIssueDialog({
             <DialogTitle className="truncate">{heading}</DialogTitle>
             <DialogDescription className="sr-only">Describe the work and who should do it</DialogDescription>
           </DialogHeader>
-          {/* The live region is there from the start, so a screen reader reads the offer when it fills it. */}
+          {/* The live region is there from the start, so a screen reader reads the band when it fills. */}
           <div role="status">
-            {offer && !touched && (
-            <div
-              data-slot="issue-draft-offer"
-              className="mx-5 mt-4 flex h-8 items-center gap-1 rounded-md bg-fill-hover pr-1 pl-3 text-sm"
-            >
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                Unsaved issue{elsewhere(offer) ? ` in ${elsewhere(offer)}` : ''}:{' '}
-                <span className="text-foreground">{offer.draft.title.trim() || 'No title'}</span>
-              </span>
-              <Button type="button" size="xs" variant="ghost" onClick={() => restore(offer)}>
-                Restore
-              </Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => discard(offer)}>
-                Discard
-              </Button>
-            </div>
+            {shownBand && (
+              <div
+                data-slot="issue-draft-offer"
+                className="mx-5 mt-4 flex h-8 items-center gap-1 rounded-md bg-fill-hover pr-1 pl-3 text-sm"
+              >
+                {shownBand.kind === 'offer' ? (
+                  <>
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                      Unsaved issue{elsewhere(shownBand.found) ? ` in ${elsewhere(shownBand.found)}` : ''}:{' '}
+                      <span className="text-foreground">{shownBand.found.draft.title.trim() || 'No title'}</span>
+                    </span>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => void restore(shownBand.found)}>
+                      Restore
+                    </Button>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => discard(shownBand.found)}>
+                      Discard
+                    </Button>
+                  </>
+                ) : shownBand.kind === 'undo' ? (
+                  <>
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">Draft discarded</span>
+                    <Button
+                      ref={undoButton}
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => undo(shownBand.found)}
+                    >
+                      Undo
+                    </Button>
+                  </>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{shownBand.text}</span>
+                )}
+              </div>
             )}
           </div>
           <div className="flex flex-col px-5 pt-4">
@@ -333,6 +443,8 @@ export function NewIssueDialog({
               value={title}
               onChange={(e) => edit(setTitle)(e.target.value)}
               placeholder="Issue title"
+              aria-invalid={titleOver > 0 || undefined}
+              aria-describedby={titleOver > 0 ? 'issue-title-over' : undefined}
               className={`h-8 text-md font-medium ${BARE}`}
             />
             <label htmlFor="issue-desc" className="sr-only">
@@ -344,6 +456,8 @@ export function NewIssueDialog({
               onChange={(e) => edit(setDescription)(e.target.value)}
               placeholder="Add description…"
               rows={4}
+              aria-invalid={descriptionOver > 0 || undefined}
+              aria-describedby={descriptionOver > 0 ? 'issue-desc-over' : undefined}
               // A long description scrolls in its own field, so the title above and the chips below stay in view.
               className={`mt-1 max-h-80 min-h-24 resize-none overflow-y-auto py-1 text-base ${BARE}`}
             />
@@ -374,22 +488,36 @@ export function NewIssueDialog({
               onChange={edit(setFolderId)}
               className={cn(chipTrigger, 'max-w-40 [&>svg]:size-3.5')}
             />
-            <LabelsChip
-              labels={labels}
-              label={label}
-              onLabel={edit(setLabel)}
-              onLabels={edit(setLabels)}
-            />
+            <LabelsChip labels={labels} label={label} onLabel={edit(setLabel)} onLabels={edit(setLabels)} />
           </div>
+          {/* What the person should know before creating: each a line of its own, under the chips. */}
+          {titleOver > 0 && (
+            <p id="issue-title-over" className="px-5 pb-3 text-xs text-danger-fg">
+              The title is {over(titleOver)} {titleOver === 1 ? 'character' : 'characters'} too long. An issue keeps{' '}
+              {over(TITLE_MAX)}.
+            </p>
+          )}
+          {descriptionOver > 0 && (
+            <p id="issue-desc-over" className="px-5 pb-3 text-xs text-danger-fg">
+              The description is {over(descriptionOver)} {descriptionOver === 1 ? 'character' : 'characters'} too
+              long. An issue keeps {over(DESCRIPTION_MAX)}.
+            </p>
+          )}
+          {unkept && <p className="px-5 pb-3 text-xs text-subtle-foreground">{TOO_LONG_TO_KEEP}</p>}
           {who?.kind === 'agent' && (
             <p className="px-5 pb-3 text-xs text-subtle-foreground">Assigning {who.name} hands it the work</p>
           )}
-          {/* Its own footer row, so it carries the mark toasts keep clear of, as the shared dialog footer does. */}
-          <div data-toast-clear="" className="flex items-center justify-between gap-2 border-t border-border px-5 py-4">
+          {/* Its own footer row, so it carries the mark toasts keep clear of, as the shared dialog footer does. It
+              stays at the foot of a dialog too short for the form, so Create issue never scrolls out of reach. */}
+          <div
+            data-toast-clear=""
+            data-slot="new-issue-footer"
+            className="sticky bottom-0 z-10 flex items-center justify-between gap-2 border-t border-border bg-popover px-5 py-4"
+          >
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
               <Switch checked={more} onCheckedChange={(on) => setMore(on === true)} /> Create more
             </label>
-            <Button type="submit" disabled={!title.trim() || busy}>
+            <Button type="submit" disabled={!title.trim() || tooLong || busy}>
               Create issue
               <Kbd className="max-md:hidden">{isMac ? '⌘' : 'Ctrl'}↵</Kbd>
             </Button>
@@ -414,88 +542,5 @@ export function NewIssueDialog({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Labels as one chip, as the other properties are, so adding one never adds a chip and reflows the row. It opens a
- * field to type a label into (Enter adds it) above the ones already picked, each with its own button to take it off.
- * A label typed and not added still goes with the issue.
- */
-function LabelsChip({
-  labels,
-  label,
-  onLabel,
-  onLabels,
-}: {
-  labels: string[];
-  label: string;
-  onLabel: (label: string) => void;
-  onLabels: (labels: string[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const add = () => {
-    const next = withLabel(labels, label);
-    if (next) onLabels(next);
-    onLabel('');
-  };
-  // Two names at most, then a count, as a filter chip shows them, so the chip stays near one width.
-  const shown = labels.length > 2 ? `${labels.slice(0, 2).join(', ')} +${labels.length - 2}` : labels.join(', ');
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        className={cn(chipTrigger, 'max-w-40')}
-        aria-label={labels.length ? `Labels: ${labels.join(', ')}. Change labels` : 'Labels: none. Add a label'}
-      >
-        <Tag aria-hidden className="size-3.5 text-faint-foreground" />
-        <span className={cn('truncate', !shown && 'text-muted-foreground')}>{shown || 'Labels'}</span>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-60 gap-1 p-1"
-        onKeyDown={(e) => {
-          // Escape closes this, not the dialog under it.
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            setOpen(false);
-          }
-        }}
-      >
-        {labels.length >= LABELS_MAX ? (
-          <p className="flex h-7 items-center px-2 text-xs text-subtle-foreground">{LABELS_MAX} at most</p>
-        ) : (
-          <Input
-            autoFocus
-            value={label}
-            onChange={(e) => onLabel(e.target.value)}
-            onKeyDown={(e) => {
-              // Enter adds the label and does not create the issue. ⌘↵ still creates it, with this label.
-              if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || composing(e)) return;
-              e.preventDefault();
-              add();
-            }}
-            maxLength={LABEL_MAX}
-            placeholder="Add a label"
-            aria-label={`Add label, up to ${LABEL_MAX} characters`}
-          />
-        )}
-        {labels.map((l) => (
-          <div key={l} className="flex h-7 items-center gap-2 rounded-md pr-0.5 pl-2 text-sm">
-            <span className="min-w-0 flex-1 truncate">{l}</span>
-            <Hint label={`Remove label ${l}`}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove label ${l}`}
-                onClick={() => onLabels(labels.filter((x) => x !== l))}
-              >
-                <X />
-              </Button>
-            </Hint>
-          </div>
-        ))}
-      </PopoverContent>
-    </Popover>
   );
 }

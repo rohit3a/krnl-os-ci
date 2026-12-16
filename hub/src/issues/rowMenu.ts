@@ -27,6 +27,7 @@ export function issueMenu(issue: { status: Status; priority: number }, a: IssueM
       id: 'status',
       label: 'Status',
       icon: CircleDashed,
+      shortcut: 'issue.status',
       items: STATUSES.map((s) => ({
         id: `status-${s}`,
         label: STATUS[s].label,
@@ -42,6 +43,7 @@ export function issueMenu(issue: { status: Status; priority: number }, a: IssueM
       id: 'priority',
       label: 'Priority',
       icon: SignalHigh,
+      shortcut: 'issue.priority',
       items: PRIORITIES.map((p) => ({
         id: `priority-${p.value}`,
         label: p.label,
@@ -50,7 +52,7 @@ export function issueMenu(issue: { status: Status; priority: number }, a: IssueM
       })),
     });
   }
-  if (a.assignMe) items.push({ id: 'assign-me', label: 'Assign to me', icon: UserRound, onSelect: a.assignMe });
+  if (a.assignMe) items.push({ id: 'assign-me', label: 'Assign to me', icon: UserRound, shortcut: 'issue.assignMe', onSelect: a.assignMe });
   if (a.unassign) items.push({ id: 'unassign', label: 'Unassign', icon: UserRoundX, onSelect: a.unassign });
   if (items.length) items.push({ separator: true });
   items.push(

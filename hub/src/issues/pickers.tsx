@@ -37,6 +37,8 @@ export function StatusPicker({
   compact,
   chip,
   row,
+  open,
+  onOpenChange,
 }: {
   value: Status;
   onChange: (s: Status) => void;
@@ -45,9 +47,12 @@ export function StatusPicker({
   /** The New issue dialog's chip face. */
   chip?: boolean;
   row?: string;
+  /** Opened from outside too: a list row's S or P key (IssuesPage). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         disabled={disabled}
         className={cn(chip ? chipTrigger : trigger, compact && compactTrigger)}
@@ -75,6 +80,8 @@ export function PriorityPicker({
   compact,
   chip,
   row,
+  open,
+  onOpenChange,
 }: {
   value: number;
   onChange: (p: number) => void;
@@ -83,10 +90,13 @@ export function PriorityPicker({
   /** The New issue dialog's chip face. */
   chip?: boolean;
   row?: string;
+  /** Opened from outside too: a list row's S or P key (IssuesPage). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const level = priorityOf(value);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         disabled={disabled}
         className={cn(chip ? chipTrigger : trigger, compact && compactTrigger)}
