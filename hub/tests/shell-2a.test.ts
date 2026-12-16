@@ -16,7 +16,7 @@ vi.mock('../src/backend/react', () => ({ useQuery: () => undefined, useMutation:
 const signOut = vi.fn();
 vi.mock('../src/auth', () => ({ useAuth: () => ({ signOut, user: null }) }));
 
-const { AppSidebar } = await import('../src/shell/Shell');
+const { AppSidebar, UserRow } = await import('../src/shell/Shell');
 const { ThemeProvider } = await import('../src/lib/theme');
 const { SidebarProvider } = await import('../src/components/ui/sidebar');
 const { HomesContext } = await import('../src/homes/context');
@@ -166,6 +166,64 @@ describe('the sidebar', () => {
     expect(menu).toContain('Invite people');
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(await open('Maya Chen: account and settings')).toContain('Sign out');
+  });
+
+  test('on a phone the account menu, ten rows, opens as a bottom sheet with the theme checked', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => Object.defineProperty(real.call(window, q), 'matches', { value: true })) as typeof window.matchMedia;
+    try {
+      const w = workspace();
+      await render(h(ThemeProvider, null, h(WorkspaceContext, { value: w }, h(UserRow, { data: w }))));
+      await open('Maya Chen: account and settings');
+      const sheet = document.querySelector('[data-slot="menu-sheet"]');
+      expect(sheet).not.toBeNull();
+      expect(document.querySelector('[data-slot="dropdown-menu-content"]')).toBeNull();
+      const rows = [...sheet!.querySelectorAll('[role^="menuitem"]')].map((r) => r.textContent?.trim());
+      expect(rows).toEqual(['Settings', 'Connections', 'Keyboard shortcuts', 'System', 'Light', 'Dark', 'None', 'Dither', 'Grain', 'Sign out']);
+      // The theme and texture rows are choices: a screen reader hears which one is chosen, as on a computer.
+      const choices = [...sheet!.querySelectorAll('[role="menuitemradio"]')];
+      expect(choices.map((r) => r.textContent?.trim())).toEqual(['System', 'Light', 'Dark', 'None', 'Dither', 'Grain']);
+      expect(choices.filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(2);
+      expect(choices.filter((r) => r.getAttribute('aria-checked') === 'false')).toHaveLength(4);
+      // The texture rows have no icon of their own (one sparkle for all three told them apart from nothing), so they
+      // keep the icon's place and their words start where every other row's do.
+      for (const row of choices.slice(3)) {
+        expect(row.querySelector('[data-slot="menu-sheet-indent"]'), row.textContent ?? '').not.toBeNull();
+        expect(row.querySelectorAll('svg').length, row.textContent ?? '').toBe(row.getAttribute('aria-checked') === 'true' ? 1 : 0);
+      }
+      expect(sheet!.textContent).toContain('Theme');
+      expect(sheet!.textContent).toContain('Texture');
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
+  test("on a phone a segmented control at the header's end keeps the page's 16 px from the screen's edge", () => {
+    // The header keeps 4 px and its buttons a 4 px transparent edge; a segmented control (the Inbox's Open and
+    // Done) has no such edge and sat 4 px from the screen's edge.
+    const css = readFileSync(join(__dirname, '../src/mobile.css'), 'utf8');
+    expect(css).toMatch(/\.atlas-header \{[^}]*padding: env\(safe-area-inset-top\) 4px 0;/);
+    expect(css).toMatch(/\[data-header-actions\] > \[data-slot='segmented'\]:last-child \{ margin-right: 12px; \}/);
+  });
+
+  test('a menu sheet opened inside another sheet still dims what is behind it', async () => {
+    // Base UI draws no backdrop for a dialog inside another; the account sheet opens from the phone's sidebar sheet.
+    const { Sheet, SheetContent, SheetTitle } = await import('../src/components/ui/sheet');
+    const { MenuSheet } = await import('../src/components/ui/context-menu');
+    const items = [{ id: 'a', label: 'Settings', onSelect: () => {} }];
+    await render(
+      h(Sheet, { open: true }, h(SheetContent, { side: 'left' }, h(SheetTitle, null, 'Sidebar'), h(MenuSheet, { items, open: true, onOpenChange: () => {} }))),
+    );
+    expect(document.querySelector('[data-slot="menu-sheet"]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-slot="sheet-overlay"]')).toHaveLength(2);
+  });
+
+  test('the account menu has one left edge: the theme and texture choices start where the icon rows start', async () => {
+    await sidebar('hosted');
+    await open('Maya Chen: account and settings');
+    const choices = [...document.querySelectorAll('[data-slot="dropdown-menu-radio-item"]')];
+    expect(choices.map((c) => c.textContent?.trim())).toEqual(['System', 'Light', 'Dark', 'None', 'Dither', 'Grain']);
+    for (const c of choices) expect(c.hasAttribute('data-inset'), c.textContent ?? '').toBe(true);
   });
 
   test('a hosted member who is not an admin is not offered Invite', async () => {
@@ -323,6 +381,27 @@ describe('not found and the error panel', () => {
     await render(h(Routes, null, h(Route, { path: '*', element: h(RouteNotFound) })), '/nowhere');
     expect(host.textContent).toContain('This page does not exist');
     expect(host.querySelector('a[href="/"]')?.textContent).toBe('Go to your workspace');
+  });
+
+  test('offline, a page whose code has not loaded says so, and the app does not reload itself away', async () => {
+    // It took the failed chunk for a deploy and reloaded, and offline that left the browser's own error page.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(null, { status: 204 })));
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { reloadForUpdate } = await import('../src/lib/chunkReload');
+    sessionStorage.clear();
+    expect(reloadForUpdate()).toBe(false);
+    expect(sessionStorage.getItem('atlas.chunkReload')).toBeNull();
+    expect(document.getElementById('atlas-updating')).toBeNull();
+    const boom = () => {
+      throw new TypeError('Failed to fetch dynamically imported module: /src/issues/MyIssues.tsx');
+    };
+    await render(h(SidebarProvider, null, h(PanelBoundary, { label: 'page', header: h('header', null, 'My issues') }, h(boom))));
+    expect(host.textContent).toContain('My issues');
+    expect(host.textContent).toContain('You are offline. This page opens once you reconnect');
+    expect(host.textContent).not.toContain('was updated');
+    expect(sessionStorage.getItem('atlas.chunkReload')).toBeNull();
+    vi.restoreAllMocks();
   });
 
   test('an id refused by the server is Not found; anything else is the error panel, without the raw message', async () => {
