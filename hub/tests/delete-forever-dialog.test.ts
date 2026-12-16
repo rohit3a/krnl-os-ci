@@ -162,7 +162,14 @@ test('an issue with comments and files names them in one line, then what stays',
 });
 
 test('a page from the Archive still says forever, and names what goes with it in one line', async () => {
-  backend.preview = preview({ name: 'Launch plan', goes: [{ count: 3, words: 'pages' }, { count: 1, words: 'board' }], files: 1 });
+  backend.preview = preview({
+    name: 'Launch plan',
+    goes: [
+      { count: 3, words: 'pages' },
+      { count: 1, words: 'board' },
+    ],
+    files: 1,
+  });
   await ask('doc', { archived: true });
   expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe('Delete “Launch plan” forever?');
   expect(text()).toContain('Also deleted: 3 pages, 1 board and 1 file.');
@@ -176,7 +183,10 @@ test('a count that stopped early ends "and more", so no one count reads as the o
   expect(text()).toContain('Also deleted: 500 issues and more.');
   backend.preview = preview({
     name: 'Launch',
-    goes: [{ count: 500, words: 'issues' }, { count: 3, words: 'pages' }],
+    goes: [
+      { count: 500, words: 'issues' },
+      { count: 3, words: 'pages' },
+    ],
     more: true,
   });
   await ask('project', { archived: true });
@@ -187,7 +197,9 @@ test('a count that stopped early ends "and more", so no one count reads as the o
 test('an issue is asked for by its key and its title', async () => {
   backend.preview = preview({ name: 'KS-12' });
   await ask('issue', { subject: 'Fix the sign-in loop' });
-  expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe('Delete KS-12 “Fix the sign-in loop”?');
+  expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe(
+    'Delete KS-12 “Fix the sign-in loop”?',
+  );
   // The key is still what confirms it, as both backends check.
   await submit();
   expect(backend.remove).toHaveBeenCalledWith({ target: { kind: 'issue', id: 'x1' }, confirm: 'KS-12' });

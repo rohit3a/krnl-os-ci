@@ -190,7 +190,7 @@ test("an issue's page adds labels with the same control, a small Add label that 
   expect(onLabels).toHaveBeenCalledWith(['bug', 'ui']);
   // The page uses it in place of its own field.
   const { readFileSync } = await import('node:fs');
-  const page = readFileSync(new URL('../src/issues/IssueDetail.tsx', import.meta.url), 'utf8');
+  const page = readFileSync(`${process.cwd()}/src/issues/IssueDetail.tsx`, 'utf8');
   expect(page).toContain('<LabelsChip');
   expect(page).not.toContain('placeholder="Add label"');
 });

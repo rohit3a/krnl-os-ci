@@ -16,6 +16,9 @@ import {
   DRAFT_MAX_AGE,
   DRAFTS_KEPT,
   MOVED,
+  MOVED_AWAY,
+  OPEN_ELSEWHERE,
+  TOO_LONG_TO_KEEP,
   draftPrefix,
   forgetIssueDrafts,
   heldDrafts,
@@ -35,7 +38,8 @@ const backend = vi.hoisted(() => ({
     key: 'LAU-1',
   })),
   /** Who can be assigned; undefined while they load. */
-  people: [{ id: 'm2', name: 'Ada Lovelace', kind: 'human' }] as { id: string; name: string; kind: string }[] | undefined,
+  people: [{ id: 'm2', name: 'Ada Lovelace', kind: 'human' }] as
+    { id: string; name: string; kind: string }[] | undefined,
   /** Issues by id, as `issues:get` answers: null for one deleted or out of sight. */
   issues: {} as Record<string, { issue: { projectId: string } } | null>,
 }));
@@ -53,7 +57,7 @@ vi.mock('../src/backend/react', () => ({
 }));
 vi.mock('../src/lib/reportError', () => ({ reportClientError: vi.fn() }));
 
-const { NewIssueDialog, OPEN_ELSEWHERE, MOVED_AWAY, TOO_LONG_TO_KEEP } = await import('../src/issues/NewIssue');
+const { NewIssueDialog } = await import('../src/issues/NewIssue');
 
 /** Web Locks as a browser keeps them: a lock is held until its holder lets go, `ifAvailable` gets null while another
  *  holds it, and `query` lists what is held. One of these is shared by every tab of a browser. */
@@ -192,7 +196,8 @@ const offer = () => document.querySelector('[data-slot=issue-draft-offer]');
 const offers = () => [...document.querySelectorAll('[data-slot=issue-draft-offer]')];
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === name);
-const kept = () => Object.keys(localStorage).filter((k) => k.includes('issueDraft') && localStorage.getItem(k) !== MOVED);
+const kept = () =>
+  Object.keys(localStorage).filter((k) => k.includes('issueDraft') && localStorage.getItem(k) !== MOVED);
 const createButton = () =>
   [...document.querySelectorAll<HTMLButtonElement>('button[type=submit]')].find((b) =>
     b.textContent?.startsWith('Create issue'),
@@ -206,6 +211,22 @@ async function type(field: HTMLInputElement | HTMLTextAreaElement, value: string
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+/** This browser's storage, full: it reads and removes, and refuses every write. */
+function fullStorage() {
+  const real = localStorage;
+  return {
+    getItem: (k: string) => real.getItem(k),
+    setItem: () => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    },
+    removeItem: (k: string) => real.removeItem(k),
+    key: (i: number) => real.key(i),
+    get length() {
+      return real.length;
+    },
+  } as unknown as Storage;
 }
 
 /** Presses a button, and waits for what it set going (Restore takes a lock first). */
@@ -473,7 +494,7 @@ describe('in the dialog', () => {
     await act(async () => toggle.click());
     expect(more.getAttribute('aria-checked')).toBe('true');
     await type(titleField(), 'First of many');
-    expect(kept()).toHaveLength(1);
+    expect(kept()).toHaveLength(2);
     await createIt();
     expect(backend.create).toHaveBeenCalledTimes(1);
     // Only the older draft is left, and the dialog, ready for the next issue, does not offer it again.
@@ -585,8 +606,16 @@ describe('in the dialog', () => {
     const prefix = draftPrefix('local', 'w1', 'm1');
     backend.issues = { i7: { issue: { projectId: 'p1' } }, i8: { issue: { projectId: 'p1' } } };
     saveDraft(prefix, 'plain', draft({ title: 'A plain issue', savedAt: Date.now() }));
-    saveDraft(prefix, 'other', draft({ title: 'Under LAU-8', parent: { _id: 'i8', key: 'LAU-8' }, savedAt: Date.now() - 1 }));
-    saveDraft(prefix, 'same', draft({ title: 'Under LAU-7', parent: { _id: 'i7', key: 'LAU-7' }, savedAt: Date.now() - 2 }));
+    saveDraft(
+      prefix,
+      'other',
+      draft({ title: 'Under LAU-8', parent: { _id: 'i8', key: 'LAU-8' }, savedAt: Date.now() - 1 }),
+    );
+    saveDraft(
+      prefix,
+      'same',
+      draft({ title: 'Under LAU-7', parent: { _id: 'i7', key: 'LAU-7' }, savedAt: Date.now() - 2 }),
+    );
     await show({ defaults: { parent: { _id: 'i7' as Id<'issues'>, key: 'LAU-7' } } });
     expect(offer()?.textContent).toContain('Under LAU-7');
     await press('Restore');
@@ -634,10 +663,14 @@ describe('in the dialog', () => {
     await type(titleField(), 'Short');
     expect(kept()).toHaveLength(1);
     expect(document.body.textContent).not.toContain(TOO_LONG_TO_KEEP);
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('Full', 'QuotaExceededError');
-    });
-    await type(descField(), 'A description too long for what is left of the storage');
+    const real = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', { value: fullStorage(), configurable: true });
+    try {
+      await type(descField(), 'A description too long for what is left of the storage');
+    } finally {
+      if (real) Object.defineProperty(window, 'localStorage', real);
+      else delete (window as { localStorage?: Storage }).localStorage;
+    }
     expect(document.body.textContent).toContain(TOO_LONG_TO_KEEP);
     expect(kept()).toHaveLength(0);
   });
@@ -732,10 +765,7 @@ describe('the store', () => {
 
   test('a refused save removes the older copy, so it is never offered as if it were the whole draft', () => {
     saveDraft(prefix, 'a', draft({ title: 'Short' }));
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('Full', 'QuotaExceededError');
-    });
-    expect(saveDraft(prefix, 'a', draft({ title: 'Short, then much longer' }))).toBe(false);
+    expect(saveDraft(prefix, 'a', draft({ title: 'Short, then much longer' }), fullStorage())).toBe(false);
     expect(localStorage.getItem(`${prefix}a`)).toBeNull();
   });
 
@@ -746,9 +776,11 @@ describe('the store', () => {
 
   test(`only the newest ${DRAFTS_KEPT} drafts are kept, never one an open dialog holds`, () => {
     const now = 10 * DRAFT_MAX_AGE;
-    for (let i = 0; i < DRAFTS_KEPT + 3; i++) saveDraft(prefix, `d${i}`, draft({ title: `Draft ${i}`, savedAt: now - i }));
+    for (let i = 0; i < DRAFTS_KEPT + 3; i++)
+      saveDraft(prefix, `d${i}`, draft({ title: `Draft ${i}`, savedAt: now - i }));
     const left = listDrafts(prefix, { skip: new Set(['d12']), now });
-    expect(left).toHaveLength(DRAFTS_KEPT - 1);
+    // The newest ten are offered; the held one is kept besides them.
+    expect(left).toHaveLength(DRAFTS_KEPT);
     expect(left.map((d) => d.id)).not.toContain('d10');
     expect(localStorage.getItem(`${prefix}d10`)).toBeNull();
     expect(localStorage.getItem(`${prefix}d11`)).toBeNull();

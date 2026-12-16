@@ -182,7 +182,12 @@ export function AssigneePicker({
             )}
           >
             {value ? (
-              <Avatar name={value.name} url={value.avatarUrl} agent={value.kind === 'agent'} size={chip ? 'xs' : 'sm'} />
+              <Avatar
+                name={value.name}
+                url={value.avatarUrl}
+                agent={value.kind === 'agent'}
+                size={chip ? 'xs' : 'sm'}
+              />
             ) : (
               <UserRound className={cn('text-faint-foreground', chip ? 'size-3.5' : 'size-4')} />
             )}

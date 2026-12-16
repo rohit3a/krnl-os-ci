@@ -19,7 +19,8 @@ import { errorText } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import { checklistOf, plainItem } from '../../shared/checklist';
 import { NewIssueDialog } from './NewIssue';
-import { IssueKey, KEY_COLUMN, keyChars } from './IssueKey';
+import { IssueKey } from './IssueKey';
+import { KEY_COLUMN, keyChars } from './keyColumn';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { StatusIcon, type Status } from './meta';
 import { Ago } from '@/lib/Ago';
@@ -142,10 +143,7 @@ export function SubIssues({
                 key={c._id}
                 href={`${issuesPath}/${c._id}`}
                 title={<span className={cn(closed(c.status) && 'text-subtle-foreground')}>{c.title}</span>}
-                lead={[
-                  <StatusIcon key="s" status={c.status} />,
-                  <IssueKey key="k" k={c.key} chars={chars} />,
-                ]}
+                lead={[<StatusIcon key="s" status={c.status} />, <IssueKey key="k" k={c.key} chars={chars} />]}
                 // On a phone a sub-issue with nobody on it keeps no empty place for an avatar: its title has the room,
                 // as in the issues list (spec 7). On a computer the avatar column stays (spec 3.1, fixed trailing
                 // columns), so every row's title stops at the same place, as the issues list's rows do.

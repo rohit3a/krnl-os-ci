@@ -29,6 +29,9 @@ import {
   type IssueDraft,
   type KeptDraft,
   MOVED,
+  MOVED_AWAY,
+  OPEN_ELSEWHERE,
+  TOO_LONG_TO_KEEP,
   draftPrefix,
   heldDrafts,
   holdDraft,
@@ -45,10 +48,6 @@ const BARE = '-mx-2 w-auto rounded-md border-0 bg-transparent px-2 hover:border-
 
 /** What the band under the heading holds: a draft offered back, the Undo of one just discarded, or a word about one. */
 type Band = { kind: 'offer'; found: KeptDraft } | { kind: 'undo'; found: KeptDraft } | { kind: 'note'; text: string };
-
-export const OPEN_ELSEWHERE = 'This draft is open in another tab';
-export const MOVED_AWAY = 'This draft was restored in another tab';
-export const TOO_LONG_TO_KEEP = 'This draft is too long to keep on this device';
 
 const over = (n: number) => n.toLocaleString('en-GB');
 
@@ -499,8 +498,8 @@ export function NewIssueDialog({
           )}
           {descriptionOver > 0 && (
             <p id="issue-desc-over" className="px-5 pb-3 text-xs text-danger-fg">
-              The description is {over(descriptionOver)} {descriptionOver === 1 ? 'character' : 'characters'} too
-              long. An issue keeps {over(DESCRIPTION_MAX)}.
+              The description is {over(descriptionOver)} {descriptionOver === 1 ? 'character' : 'characters'} too long.
+              An issue keeps {over(DESCRIPTION_MAX)}.
             </p>
           )}
           {unkept && <p className="px-5 pb-3 text-xs text-subtle-foreground">{TOO_LONG_TO_KEEP}</p>}

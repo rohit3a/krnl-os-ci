@@ -16,23 +16,54 @@ const update = vi.hoisted(() => vi.fn(async () => null));
 const rows = [
   {
     key: 'LAU-1',
-    issue: { _id: 'i1', _creationTime: 1, projectId: 'p1', title: 'Assigned issue', status: 'todo', priority: 0, labels: [], assigneeId: 'm1' },
+    issue: {
+      _id: 'i1',
+      _creationTime: 1,
+      projectId: 'p1',
+      title: 'Assigned issue',
+      status: 'todo',
+      priority: 0,
+      labels: [],
+      assigneeId: 'm1',
+    },
     assignee: { _id: 'm1', name: 'Verify Owner', kind: 'human' },
   },
   {
     key: 'LAU-2',
-    issue: { _id: 'i2', _creationTime: 2, projectId: 'p1', title: 'Nobody has this one', status: 'todo', priority: 0, labels: [] },
+    issue: {
+      _id: 'i2',
+      _creationTime: 2,
+      projectId: 'p1',
+      title: 'Nobody has this one',
+      status: 'todo',
+      priority: 0,
+      labels: [],
+    },
   },
 ];
 // Sub-issues as `issues:children` gives them.
 const kids = [
-  { _id: 'c1', key: 'LAU-10', title: 'Assigned issue', status: 'todo', assignee: { _id: 'm1', name: 'Verify Owner', kind: 'human' } },
+  {
+    _id: 'c1',
+    key: 'LAU-10',
+    title: 'Assigned issue',
+    status: 'todo',
+    assignee: { _id: 'm1', name: 'Verify Owner', kind: 'human' },
+  },
   { _id: 'c2', key: 'LAU-11', title: 'Nobody has this one', status: 'todo' },
 ];
 // My issues, as `issues:mine` gives them.
 const mine = [
-  { key: 'LAU-1', issue: { _id: 'i1', status: 'todo', priority: 0, dueDate: '2026-12-24' }, project: { _id: 'p1', name: 'Launch', color: '#4f46e5' } },
-  { key: 'LAU-3', issue: { _id: 'i3', status: 'todo', priority: 0 }, project: { _id: 'p1', name: 'Launch', color: '#4f46e5' } },
+  {
+    key: 'LAU-1',
+    issue: { _id: 'i1', status: 'todo', priority: 0, dueDate: '2026-12-24' },
+    project: { _id: 'p1', name: 'Launch', color: '#4f46e5' },
+  },
+  {
+    key: 'LAU-3',
+    issue: { _id: 'i3', status: 'todo', priority: 0 },
+    project: { _id: 'p1', name: 'Launch', color: '#4f46e5' },
+  },
 ].map((r) => ({ ...r, issue: { ...r.issue, title: r.issue._id === 'i1' ? 'Due soon' : 'No date', labels: [] } }));
 const list = {
   rows,
@@ -48,7 +79,9 @@ vi.mock('../src/backend/react', () => ({
   useQuery: (ref: FunctionReference<'query'>, args: unknown) =>
     args === 'skip'
       ? undefined
-      : ({ 'issues:list': list, 'issues:children': kids, 'issues:mine': mine } as Record<string, unknown>)[getFunctionName(ref)],
+      : ({ 'issues:list': list, 'issues:children': kids, 'issues:mine': mine } as Record<string, unknown>)[
+          getFunctionName(ref)
+        ],
   usePaginatedQuery: () => ({ results: [], status: 'Exhausted', loadMore: vi.fn() }),
   useConvex: () => ({ refresh: vi.fn(), homeId: 'local' }),
   useAction: () => vi.fn(),
@@ -187,7 +220,15 @@ describe('the key column', () => {
     ...rows,
     {
       key: 'ABCDE-1234',
-      issue: { _id: 'i4', _creationTime: 4, projectId: 'p1', title: 'A long key', status: 'todo', priority: 0, labels: [] },
+      issue: {
+        _id: 'i4',
+        _creationTime: 4,
+        projectId: 'p1',
+        title: 'A long key',
+        status: 'todo',
+        priority: 0,
+        labels: [],
+      },
     },
   ];
 
@@ -199,13 +240,14 @@ describe('the key column', () => {
     expect(keys.map((k) => k.textContent)).toEqual(expect.arrayContaining(['LAU-1', 'LAU-2', 'ABCDE-1234']));
     // Every row's key takes the same width: ten mono characters, never less than the spec's 56 px.
     for (const k of keys) {
-      expect(k.style.width).toBe('max(56px, 10ch)');
+      expect(k.style.width).toBe('10ch');
+      expect(k.style.minWidth).toBe('56px');
       expect((k.parentElement as HTMLElement).style.width).toBe('max-content');
     }
   });
 
   test('stays at 56 px for short keys, and is capped for a stray long one', async () => {
-    const { keyChars } = await import('../src/issues/IssueKey');
+    const { keyChars } = await import('../src/issues/keyColumn');
     expect(keyChars(['LAU-1', 'LAU-22'])).toBe(6);
     expect(keyChars(['ABCDE-123456789'])).toBe(12);
     expect(keyChars([])).toBe(0);

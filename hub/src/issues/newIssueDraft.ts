@@ -54,6 +54,11 @@ export const DRAFTS_KEPT = 10;
 /** What a moved draft's entry holds until it is cleared away: the dialog it was open in reads it as "let it go". */
 export const MOVED = '{"moved":true}';
 
+/** What the dialog says when a draft is in another tab already, was taken from it by another, or cannot be kept. */
+export const OPEN_ELSEWHERE = 'This draft is open in another tab';
+export const MOVED_AWAY = 'This draft was restored in another tab';
+export const TOO_LONG_TO_KEEP = 'This draft is too long to keep on this device';
+
 /** What every draft key for this person in this workspace, in this home, starts with. */
 export const draftPrefix = (homeId: string | null | undefined, workspaceId: string, memberId: string) =>
   homeScopedKey(`${PREFIX}${workspaceId}.${memberId}.`, homeId);
@@ -146,7 +151,12 @@ export function parseDraft(raw: string | null): IssueDraft | null {
  */
 export function listDrafts(
   prefix: string,
-  { skip = new Set<string>(), now = Date.now(), storage = store(), prune = true }: {
+  {
+    skip = new Set<string>(),
+    now = Date.now(),
+    storage = store(),
+    prune = true,
+  }: {
     skip?: ReadonlySet<string>;
     now?: number;
     storage?: Store | null;
@@ -169,8 +179,7 @@ export function listDrafts(
       else if (prune && !skip.has(id)) storage.removeItem(key);
     }
     found.sort((a, b) => b.draft.savedAt - a.draft.savedAt);
-    if (prune)
-      for (const old of found.slice(DRAFTS_KEPT)) if (!old.skipped) storage.removeItem(prefix + old.id);
+    if (prune) for (const old of found.slice(DRAFTS_KEPT)) if (!old.skipped) storage.removeItem(prefix + old.id);
   } catch {
     // Storage blocked: nothing to offer.
     return [];

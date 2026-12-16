@@ -184,11 +184,8 @@ function Confirm({
             <div className="grid gap-1.5 text-sm text-muted-foreground">
               {alsoGoes && (
                 <p className="break-words">
-                  <span className="font-medium text-foreground">
-                    {resuming ? 'Left to delete' : 'Also deleted'}:
-                  </span>{' '}
-                  {goesWords(preview.goes, preview.files, preview.more)}
-                  .
+                  <span className="font-medium text-foreground">{resuming ? 'Left to delete' : 'Also deleted'}:</span>{' '}
+                  {goesWords(preview.goes, preview.files, preview.more)}.
                 </p>
               )}
               {preview.pages.length > 0 && (

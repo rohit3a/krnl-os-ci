@@ -11,7 +11,8 @@ import { QueryState } from '@/shell/QueryState';
 import { markColour } from '@/shell/projectColour';
 import { useWorkspace } from '@/shell/workspace';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { IssueKey, KEY_COLUMN, keyChars } from './IssueKey';
+import { IssueKey } from './IssueKey';
+import { KEY_COLUMN, keyChars } from './keyColumn';
 import { DueLabel, PriorityIcon, STATUS, STATUSES, StatusIcon, isClosed, type Status } from './meta';
 
 type Row = FunctionReturnType<typeof api.issues.mine>[number];
@@ -50,6 +51,7 @@ export function MyIssues() {
   const mobile = useIsMobile();
   const rows = useQuery(api.issues.mine, { workspaceId: w.workspace._id });
   const [collapsed, setCollapsed] = useState<Partial<Record<Status, boolean>>>({ done: true, canceled: true });
+  const chars = keyChars((rows ?? []).map((r) => r.key));
   return (
     <div className="flex min-h-(--shell-h) flex-col">
       <PageHeader trail={[{ label: 'My issues' }]} />
@@ -57,14 +59,17 @@ export function MyIssues() {
         data={rows}
         skeleton={
           <PageBody width="list">
-            <ListSkeleton group columns={mobile ? SKELETON_PHONE_COLUMNS : SKELETON_COLUMNS} trailingColumns={TRAIL} rows={10} />
+            <ListSkeleton
+              group
+              columns={mobile ? SKELETON_PHONE_COLUMNS : SKELETON_COLUMNS}
+              trailingColumns={TRAIL}
+              rows={10}
+            />
           </PageBody>
         }
         empty={<Empty line="Nothing assigned to you" />}
       >
-        {(data) => {
-          const chars = keyChars(data.map((r) => r.key));
-          return (
+        {(data) => (
           <PageBody width="list">
             <List aria-label="My issues" columns={mobile ? PHONE_COLUMNS : COLUMNS} trailingColumns={TRAIL}>
               {groupMine(data).flatMap((g) => [
@@ -116,8 +121,7 @@ export function MyIssues() {
               ])}
             </List>
           </PageBody>
-          );
-        }}
+        )}
       </QueryState>
     </div>
   );
