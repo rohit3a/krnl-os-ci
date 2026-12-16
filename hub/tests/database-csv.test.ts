@@ -101,11 +101,38 @@ test('an imported phone column keeps the value as it was written', () => {
   expect(csvValues(csv.records[0], properties)).toEqual({ p0: 'Ada', p1: '+44 20 7946 0958', p2: 1200.5 });
 });
 
-test('a column named for phone numbers keeps plain digits as text', () => {
-  expect(inferredProperty('Mobile', ['9876543210', '9123456780'], 'p').type).toBe('phone');
-  expect(inferredProperty('WhatsApp number', ['919876543210'], 'p').type).toBe('phone');
-  expect(inferredProperty('Amount', ['9876543210'], 'p').type).toBe('number');
-  expect(inferredProperty('Hotel', ['9876543210'], 'p').type).toBe('number');
+// The same table is in database_csv/tests.rs. A word in a name ends at an underscore or where a lower-case letter
+// meets a capital, so phone_number and PhoneNumber are phone names; Hotel and Telegram are not. Only ASCII letters
+// change case: the Rust side once folded the long s (ſ) into an s, so "whatſapp" was a phone name there only.
+test.each([
+  ['Mobile', ['9876543210', '9123456780'], 'phone'],
+  ['WhatsApp number', ['919876543210'], 'phone'],
+  ['phone_number', ['9876543210'], 'phone'],
+  ['PhoneNumber', ['9876543210'], 'phone'],
+  ['mobile_no', ['9876543210'], 'phone'],
+  ['homePhone', ['9876543210'], 'phone'],
+  ['TEL', ['9876543210'], 'phone'],
+  ['Téléphone', ['9876543210'], 'phone'],
+  ['Amount', ['9876543210'], 'number'],
+  ['Hotel', ['9876543210'], 'number'],
+  ['HOTEL', ['9876543210'], 'number'],
+  ['Telegram', ['9876543210'], 'number'],
+  ['whatſapp', ['9876543210'], 'number'],
+  ['電話', ['9876543210'], 'number'],
+])('a column named %j with %j reads plain digits as %s', (name, cells, type) => {
+  expect(inferredProperty(name, cells, 'p').type).toBe(type);
+});
+
+// A column named for phone numbers holds Phone values or text. One value that is not phone shaped used to let the
+// whole column fall through to Number, which drops a leading zero and a plus sign.
+test.each([
+  [['9876543210', '12'], 'text'],
+  [['9876543210', 'n/a'], 'text'],
+  [['12', '15'], 'text'],
+  [['+44 20 7946 0958', '9876543210'], 'phone'],
+])('a column named Phone with %j is %s, never a Number', (cells, type) => {
+  expect(inferredProperty('Phone', cells, 'p').type).toBe(type);
+  expect(inferredProperty('phone_number', cells, 'p').type).toBe(type);
 });
 
 test('a phone cell is stored without the spaces round it', () => {
