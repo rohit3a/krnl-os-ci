@@ -656,8 +656,12 @@ function ListView({
                         )
                       }
                       trailing={
+                        // On a phone the avatar is the only trailing cell, and a row with no assignee keeps no empty
+                        // place for it: the title has the room (spec 7: phone rows show the key and avatar only).
                         mobile
-                          ? [avatar]
+                          ? avatar
+                            ? [avatar]
+                            : undefined
                           : [
                               <span key="a" className="relative z-1 flex">
                                 <AssigneePicker
