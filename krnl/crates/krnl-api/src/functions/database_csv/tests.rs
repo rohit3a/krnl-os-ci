@@ -43,7 +43,7 @@ fn quoted_fields_indian_numbers_and_dates_are_read_and_inferred() {
 
 // TS: hub/shared/databaseCsv.ts inferredProperty. Signs and exponents are text; dates use Date.parse.
 #[test]
-fn column_inference_uses_javascript_number_and_date_grammars() {
+fn signs_and_exponents_are_text_and_dates_use_date_parse() {
     for (cell, ty) in [
         ("--1", "text"),
         ("+-1", "text"),
@@ -135,9 +135,34 @@ fn a_column_is_a_number_only_when_nothing_is_lost() {
         (vec!["12", "15", "n/a"], "text", none.clone()),
         (vec!["2026-10-08", "2026-10-09T10:00"], "date", none.clone()),
         (vec!["20261008"], "number", none.clone()),
+        (vec!["$0.0025", "$0.004"], "number", none.clone()),
+        (vec!["12.5%", "1234567890123%"], "text", none.clone()),
+        (vec!["2023-2024", "12-10-2026", "50000-60000"], "text", none.clone()),
+        (vec!["020-7946-0958"], "phone", none.clone()),
+        (vec!["+44 (0) 20 7946 0958 0958 0958 0958"], "text", none.clone()),
     ] {
         let property = inferred_property("Column", &cells, "p");
         assert_eq!(property["type"], ty, "{cells:?}");
         assert_eq!(property.get("settings").cloned().unwrap_or(Value::Null), settings, "{cells:?}");
     }
+}
+
+/// As hub/tests/database-csv.test.ts: a column named for phone numbers keeps plain digits as text.
+#[test]
+fn a_column_named_for_phone_numbers_keeps_plain_digits_as_text() {
+    assert_eq!(inferred_property("Mobile", &["9876543210", "9123456780"], "p")["type"], "phone");
+    assert_eq!(inferred_property("WhatsApp number", &["919876543210"], "p")["type"], "phone");
+    assert_eq!(inferred_property("Amount", &["9876543210"], "p")["type"], "number");
+    assert_eq!(inferred_property("Hotel", &["9876543210"], "p")["type"], "number");
+}
+
+/// A phone cell is stored without the spaces round it, so the phone value check accepts it.
+#[test]
+fn a_phone_cell_is_stored_without_the_spaces_round_it() {
+    let csv = read_csv("Name, Phone\nAda, +44 20 7946 0958\n").unwrap();
+    let cells: Vec<&str> = csv.records.iter().map(|r| r[1].as_str()).collect();
+    let phone = inferred_property(&csv.headers[1], &cells, "p1");
+    assert_eq!(phone["type"], "phone");
+    let values = csv_values(&csv.records[0], &[None, Some(&phone)], &[]).unwrap();
+    assert_eq!(values["p1"], json!("+44 20 7946 0958"));
 }

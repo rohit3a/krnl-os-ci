@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 
 use super::database_shared::{automatic, field, parse_cell, string};
-use super::js::{date_parse, js_slice, js_space, js_trim};
+use super::js::{date_parse, js_len, js_slice, js_space, js_trim};
 use serde_json::{json, Map, Value};
 
-// TS: hub/shared/databaseCsv.ts:57 (csvValues)
+// TS: hub/shared/databaseCsv.ts csvValues
 pub(super) fn csv_values(
     record: &[String],
     mapping: &[Option<&Value>],
@@ -20,7 +20,10 @@ pub(super) fn csv_values(
         if out.contains_key(id) {
             return Err("Map each property to one column.".into());
         }
-        let mut value = parse_cell(record.get(i).map(String::as_str).unwrap_or(""), p, &json!({}))?;
+        // TS: a phone value is stored as text, so the spaces round a cell are left out.
+        let cell = record.get(i).map(String::as_str).unwrap_or("");
+        let cell = if field(p, "type") == "phone" { js_trim(cell) } else { cell };
+        let mut value = parse_cell(cell, p, &json!({}))?;
         if field(p, "type") == "person" {
             if let Some(values) = value.as_array_mut() {
                 values.retain(|v| !js_trim(string(v)).is_empty());
@@ -145,14 +148,16 @@ fn number_column(values: &[&str]) -> Option<Value> {
     }
     let mut currencies: Vec<&str> = Vec::new();
     let mut percents = 0;
+    let mut cents = true;
     for v in values {
         let m = NUMBER_CELL.captures(v)?;
-        let digits: String = format!("{}{}", &m[2], m.get(3).map_or("", |f| f.as_str()))
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect();
-        if digits.trim_start_matches('0').len() > 15 {
+        let fraction = m.get(3).map_or("", |f| f.as_str());
+        let digits: String = format!("{}{fraction}", &m[2]).chars().filter(char::is_ascii_digit).collect();
+        if digits.trim_start_matches('0').len() > if m.get(4).is_some() { 12 } else { 15 } {
             return None;
+        }
+        if fraction.len() > 3 {
+            cents = false;
         }
         if let Some(c) = m.get(1) {
             if !currencies.contains(&c.as_str()) {
@@ -170,23 +175,33 @@ fn number_column(values: &[&str]) -> Option<Value> {
         return Some(json!({ "format": "percent" }));
     }
     Some(match currencies.first() {
-        Some(c) if values.iter().all(|v| v.contains(c)) => json!({ "format": "currency", "currency": c }),
+        Some(c) if cents && values.iter().all(|v| v.contains(c)) => json!({ "format": "currency", "currency": c }),
         _ => json!({}),
     })
 }
 
-/// TS: hub/shared/databaseCsv.ts phoneLike: digits with an optional leading `+`, spaces, dashes or
-/// brackets, 7 to 15 digits, and a `+` or a separator somewhere.
-fn phone_like(v: &str) -> bool {
+/// TS: hub/shared/databaseCsv.ts phoneShaped: digits with an optional leading `+`, spaces, dashes or
+/// brackets, 7 to 15 digits, at most 30 characters.
+fn phone_shaped(v: &str) -> bool {
     let b = v.as_bytes();
     let digits = b.iter().filter(|c| c.is_ascii_digit()).count();
     let body = b.strip_prefix(b"+").unwrap_or(b);
-    body.first().is_some_and(|c| c.is_ascii_digit() || *c == b'(')
+    js_len(v) <= 30
+        && body.first().is_some_and(|c| c.is_ascii_digit() || *c == b'(')
         && body.last().is_some_and(u8::is_ascii_digit)
         && body.iter().all(|c| c.is_ascii_digit() || b" ()-".contains(c))
-        && b.iter().any(|c| b"+ ()-".contains(c))
         && (7..=15).contains(&digits)
 }
+
+/// TS: hub/shared/databaseCsv.ts phoneLike: phone shaped, with a `+`, a space, a bracket or two dashes.
+fn phone_like(v: &str) -> bool {
+    phone_shaped(v) && (v.contains(['+', ' ', '(', ')']) || v.matches('-').count() >= 2)
+}
+
+/// TS: hub/shared/databaseCsv.ts PHONE_NAME: a column whose name says it holds phone numbers.
+static PHONE_NAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)(^|[^a-z0-9_])(phone|mobile|tel|telephone|whatsapp)([^a-z0-9_]|$)").expect("a valid pattern")
+});
 
 // TS: hub/shared/databaseCsv.ts inferredProperty, as databaseSheets.ts calls it: never a title.
 pub(super) fn inferred_property(name: &str, cells: &[&str], id: &str) -> Value {
@@ -199,6 +214,8 @@ pub(super) fn inferred_property(name: &str, cells: &[&str], id: &str) -> Value {
         "email"
     } else if all(&|v| ["true", "false", "yes", "no"].iter().any(|w| v.eq_ignore_ascii_case(w))) {
         "checkbox"
+    } else if !values.is_empty() && PHONE_NAME.is_match(name) && values.iter().all(|v| phone_shaped(v)) {
+        "phone"
     } else if let Some(settings) = number_column(&values) {
         number = Some(settings);
         "number"
