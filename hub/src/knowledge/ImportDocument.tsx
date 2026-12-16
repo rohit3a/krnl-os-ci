@@ -17,6 +17,9 @@ import {
 } from '@/components/ui/dialog';
 import { errorText } from '@/lib/errors';
 import { conflictDocId, documentUrl, parseImportedDocument, readableError } from './document';
+import { uploadDocumentAttachment } from './attachments';
+import { placeImages, takeInlineImages, withoutPendingImages } from './importImages';
+import { useAuth } from '@/auth';
 
 type PendingImport = ReturnType<typeof parseImportedDocument> & {
   sourceId: string;
@@ -49,6 +52,7 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
   const input = useRef<HTMLInputElement>(null);
   const importDocument = useAction(api.knowledge.importDocument);
   const exportPage = useAction(api.knowledge.exportPage);
+  const { getAccessToken } = useAuth();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingImport | null>(null);
@@ -60,14 +64,44 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
     setMessage('');
     try {
       const { filename: _filename, ...content } = file;
-      const result = await importDocument({
+      const place = {
         workspaceId,
         projectId,
         folderId,
         ...content,
         ...(copy ? { sourceId: `${file.sourceId}:copy:${crypto.randomUUID()}` } : {}),
-        ...(version ? { expectedRevision: version.revision, baseVersion: version.baseVersion } : {}),
-      });
+      };
+      const versions = version ? { expectedRevision: version.revision, baseVersion: version.baseVersion } : {};
+      const inline = content.markdown === undefined ? undefined : takeInlineImages(content.markdown);
+      let result: Awaited<ReturnType<typeof importDocument>>;
+      if (inline?.images.length) {
+        // Images inside the file become the page's own files: the page is made without them, they are uploaded
+        // to it, and then it is written again with each image in its place.
+        const first = await importDocument({
+          ...place,
+          markdown: withoutPendingImages(inline.markdown),
+          sourceHash: `${file.sourceHash}:images`,
+          ...versions,
+        });
+        const addresses = new Map<string, string>();
+        try {
+          for (const image of inline.images) {
+            const uploaded = await uploadDocumentAttachment(first.docId, image.file, getAccessToken);
+            addresses.set(image.marker, `atlas://file/${uploaded.storageId}`);
+          }
+        } catch (error) {
+          setPending(null);
+          toast.error(`The page was imported without its images. ${readableError(error, errorText)}`);
+          navigate(documentUrl({ _id: first.docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
+          return;
+        }
+        result = await importDocument({
+          ...place,
+          markdown: placeImages(inline.markdown, addresses),
+          expectedRevision: first.revision,
+          baseVersion: first.baseVersion,
+        });
+      } else result = await importDocument({ ...place, ...versions });
       toast.success(result.changed ? 'Document imported as a draft' : 'This source is already up to date');
       setPending(null);
       navigate(documentUrl({ _id: result.docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
@@ -106,8 +140,10 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
           const selected = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
           if (!selected) return;
-          if (selected.size > 5 * 1024 * 1024) {
-            toast.error('Choose a document smaller than 5 MB.');
+          // Markdown may carry its images inside it (Download Markdown does), so it may be larger.
+          const limit = /\.(?:md|markdown)$/i.test(selected.name) ? 25 : 5;
+          if (selected.size > limit * 1024 * 1024) {
+            toast.error(`Choose a document smaller than ${limit} MB.`);
             return;
           }
           setBusy(true);
