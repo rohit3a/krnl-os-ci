@@ -1,10 +1,17 @@
 // Download Markdown writes Markdown a person can open anywhere (F13): a table is a GFM table, an image travels
 // inside the file, a link to another page has no machine address in it, and Import reads it back as it left.
-import { describe, expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, test, vi } from 'vitest';
 import { blocksToMarkdown, markdownToBlocks } from '../convex/lib/blocknote';
 import { internalDocTargets } from '../convex/lib/knowledge';
 import { readableMarkdown, relativePageLink, type ExportBlock } from '../src/docs/markdownExport';
-import { placeImages, takeInlineImages, withoutPendingImages } from '../src/knowledge/importImages';
+import {
+  alreadyImported,
+  importWithImages,
+  placeImages,
+  takeInlineImages,
+  withoutPendingImages,
+} from '../src/knowledge/importImages';
 
 const ORIGIN = 'http://127.0.0.1:47000';
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -115,6 +122,33 @@ describe('readable Markdown', () => {
       '*File not included: budget.xlsx*',
       '[plan.pdf](https://example.com/plan.pdf)\n',
     ]);
+    // Only the page's own images count for the warning: other files are named in the text by design.
+    expect(left).toBe(0);
+  });
+
+  test("a signed address of the page's own file is never written out, only its bytes", async () => {
+    const signed = `${ORIGIN}/api/storage/get?storageId=kg2038kx88qftw1xnys9m4dc1zh863hq&token=secret-token`;
+    const own = (url: string) => url.includes('/api/storage/');
+    const blocks: ExportBlock[] = [
+      { type: 'image', props: { url: signed, name: 'banner.png' } },
+      { type: 'file', props: { url: signed, name: 'budget.xlsx' } },
+    ];
+    const inlined = await readableMarkdown(blocks, { origin: ORIGIN, own, image: async () => PNG });
+    expect(inlined.markdown).not.toContain('secret-token');
+    expect(inlined.markdown).toContain(`![](${PNG} "banner.png")`);
+    expect(inlined.markdown).toContain('*File not included: budget.xlsx*');
+    const unread = await readableMarkdown(blocks, { origin: ORIGIN, own });
+    expect(unread.markdown).not.toContain('secret-token');
+    expect(unread.left).toBe(1);
+  });
+
+  test('images past the size budget are named instead, later ones first', async () => {
+    const blocks: ExportBlock[] = [
+      { type: 'image', props: { url: 'atlas://file/one', name: 'one.png' } },
+      { type: 'image', props: { url: 'atlas://file/two', name: 'two.png' } },
+    ];
+    const { markdown, left } = await readableMarkdown(blocks, { origin: ORIGIN, image: async () => PNG, budget: PNG.length });
+    expect(markdown).toBe(`![](${PNG} "one.png")\n\n*Image not included: two.png*\n`);
     expect(left).toBe(1);
   });
 
@@ -176,6 +210,75 @@ describe('readable Markdown', () => {
     );
   });
 
+  test('a code block keeps its blank lines', async () => {
+    const code = 'def a():\n    pass\n\n\ndef b():\n    pass';
+    const { markdown } = await readableMarkdown(
+      [
+        { type: 'codeBlock', props: { language: 'python' }, content: [text(code)] },
+        { type: 'paragraph', content: [text('after')] },
+      ],
+      { origin: ORIGIN },
+    );
+    expect(markdown).toBe(['```python', code, '```', '', 'after', ''].join('\n'));
+    expect(markdownToBlocks(markdown)[0]).toMatchObject({ type: 'codeBlock', content: code });
+  });
+
+  test('a pipe in code or an address stays inside its table cell', async () => {
+    const { markdown } = await readableMarkdown(
+      [
+        {
+          type: 'table',
+          content: {
+            type: 'tableContent',
+            rows: [
+              { cells: [cell('Command'), cell('Link')] },
+              {
+                cells: [
+                  { type: 'tableCell', content: [text('a | b', { code: true })] },
+                  { type: 'tableCell', content: [{ type: 'link', href: 'https://example.com/?q=a|b', content: [text('query')] }] },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      { origin: ORIGIN },
+    );
+    expect(markdown).toContain('| `a \\| b` | [query](https://example.com/?q=a\\|b) |');
+    const rows = (markdownToBlocks(markdown)[0].content as { rows: { cells: unknown[] }[] }).rows;
+    expect(rows[1].cells).toHaveLength(2);
+  });
+
+  test('a line break in a heading or a cell becomes a space, so the block stays whole', async () => {
+    const { markdown } = await readableMarkdown(
+      [
+        { type: 'heading', props: { level: 2 }, content: [text('Two\nlines')] },
+        { type: 'table', content: { type: 'tableContent', rows: [{ cells: [cell('a\nb')] }] } },
+      ],
+      { origin: ORIGIN },
+    );
+    expect(markdown).toBe('## Two lines\n\n| a b |\n| --- |\n');
+    expect(markdownToBlocks(markdown).map((b) => b.type)).toEqual(['heading', 'table']);
+  });
+
+  test('the escapes the stored form needs: after an address, leading spaces, a list from zero', async () => {
+    const { markdown } = await readableMarkdown(
+      [
+        { type: 'paragraph', content: [text('see https://example.com* now')] },
+        { type: 'paragraph', content: [text('    indented, not code')] },
+        { type: 'numberedListItem', props: { start: 0 }, content: [text('zero')] },
+        { type: 'numberedListItem', content: [text('one')] },
+      ],
+      { origin: ORIGIN },
+    );
+    expect(markdown).toBe(
+      ['see https://example.com&ast; now', '', '&#32;&#32;&#32;&#32;indented, not code', '', '0. zero', '1. one', ''].join('\n'),
+    );
+    const back = markdownToBlocks(markdown);
+    expect(back[0].content).toContainEqual(expect.objectContaining({ type: 'link', href: 'https://example.com' }));
+    expect(back[1]).toMatchObject({ type: 'paragraph', content: [text('    indented, not code')] });
+  });
+
   test('only links into this app lose their address; the desktop app counts at any loopback port', () => {
     expect(relativePageLink('http://127.0.0.1:51234/w/ws1/docs/doc9', 'http://127.0.0.1:47000')).toBe('/w/ws1/docs/doc9');
     expect(relativePageLink('https://os.krnl.studio/w/ws1/p/p1/docs/doc9#b1', 'https://os.krnl.studio')).toBe('/w/ws1/p/p1/docs/doc9#b1');
@@ -230,7 +333,91 @@ describe('Import reads an export back', () => {
   });
 
   test('a data image that does not decode is left as it was', () => {
-    const broken = '![x](data:image/png;base64,!!!!)';
+    const broken = '![x](data:image/png;base64,A)';
     expect(takeInlineImages(broken)).toEqual({ markdown: broken, images: [] });
   });
+
+  test('an image written in a code block or a code span is an example and stays as it is', () => {
+    const sample = ['```md', `![x](${PNG})`, '```', '', `Write \`![y](${PNG})\` to show one.`].join('\n');
+    expect(takeInlineImages(sample)).toEqual({ markdown: sample, images: [] });
+  });
+
+  test('an SVG stays inline rather than becoming a file of the page', () => {
+    const svg = '![x](data:image/svg+xml;base64,PHN2Zy8+)';
+    expect(takeInlineImages(svg)).toEqual({ markdown: svg, images: [] });
+  });
+});
+
+describe('importing a file that carries images', () => {
+  const withImage = `# Plan\n\n![](${PNG} "banner.png")\n\nEnd.\n`;
+  const answer = (docId: string, revision: number) => ({ docId, changed: true, revision, baseVersion: revision * 10 });
+
+  test('a new page is made without its images, then written again with them under the real hash', async () => {
+    const importDocument = vi.fn().mockResolvedValueOnce(answer('d1', 1)).mockResolvedValueOnce(answer('d1', 2));
+    const upload = vi.fn().mockResolvedValue('atlas://file/f1');
+    const { result, failed } = await importWithImages({ importDocument, upload }, { markdown: withImage, sourceHash: 'h' });
+    expect(failed).toBeUndefined();
+    expect(result).toEqual(answer('d1', 2));
+    expect(importDocument.mock.calls[0][0]).toEqual({ markdown: '# Plan\n\n\n\nEnd.\n', sourceHash: 'h:images' });
+    expect(upload).toHaveBeenCalledWith('d1', expect.objectContaining({ name: 'banner.png' }));
+    expect(importDocument.mock.calls[1][0]).toEqual({
+      markdown: '# Plan\n\n![](atlas://file/f1 "banner.png")\n\nEnd.\n',
+      sourceHash: 'h',
+      expectedRevision: 1,
+      baseVersion: 10,
+    });
+  });
+
+  test('replacing a page uploads to it first and writes it once', async () => {
+    const importDocument = vi.fn().mockResolvedValue(answer('d9', 5));
+    const upload = vi.fn().mockResolvedValue('atlas://file/f2');
+    await importWithImages(
+      { importDocument, upload },
+      { markdown: withImage, sourceHash: 'h' },
+      { docId: 'd9', expectedRevision: 4, baseVersion: 40 },
+    );
+    expect(upload).toHaveBeenCalledWith('d9', expect.any(File));
+    expect(importDocument).toHaveBeenCalledTimes(1);
+    expect(importDocument.mock.calls[0][0]).toEqual({
+      markdown: '# Plan\n\n![](atlas://file/f2 "banner.png")\n\nEnd.\n',
+      sourceHash: 'h',
+      expectedRevision: 4,
+      baseVersion: 40,
+    });
+  });
+
+  test('when an upload fails the new page is kept and the failure is reported', async () => {
+    const importDocument = vi.fn().mockResolvedValue(answer('d1', 1));
+    const upload = vi.fn().mockRejectedValue(new Error('offline'));
+    const { result, failed } = await importWithImages({ importDocument, upload }, { markdown: withImage, sourceHash: 'h' });
+    expect(result.docId).toBe('d1');
+    expect(failed).toEqual(new Error('offline'));
+    expect(importDocument).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file without images is one plain import', async () => {
+    const importDocument = vi.fn().mockResolvedValue(answer('d1', 1));
+    const upload = vi.fn();
+    await importWithImages({ importDocument, upload }, { markdown: '# Plan\n', sourceHash: 'h' });
+    expect(importDocument).toHaveBeenCalledWith({ markdown: '# Plan\n', sourceHash: 'h' });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test('the same file again, untouched since, is up to date rather than a conflict', () => {
+    const latest = { doc: { sourceHash: 'h', sourceRevision: 2, sourceBaseVersion: 20 }, revision: 2, baseVersion: 20 };
+    expect(alreadyImported(latest, 'h')).toBe(true);
+    expect(alreadyImported(latest, 'other')).toBe(false);
+    expect(alreadyImported({ ...latest, revision: 3 }, 'h')).toBe(false);
+    expect(alreadyImported({ ...latest, baseVersion: 21 }, 'h')).toBe(false);
+    const source = readFileSync(new URL('../src/knowledge/ImportDocument.tsx', import.meta.url), 'utf8');
+    expect(source).toMatch(/if \(alreadyImported\(current, file\.sourceHash\)\)/);
+  });
+});
+
+test('Download Markdown and Copy as Markdown use the readable form; Download JSON keeps the stored one', () => {
+  const source = readFileSync(new URL('../src/docs/DocPage.tsx', import.meta.url), 'utf8');
+  const markdown = source.slice(source.indexOf('const exportMarkdown'), source.indexOf('const exportJson'));
+  const json = source.slice(source.indexOf('const exportJson'), source.indexOf('const exportJson') + 400);
+  expect(markdown).toContain('await readableExport({ docId: doc._id, images: !copy })');
+  expect(json).toContain('await exportPage({ docId: doc._id })');
 });

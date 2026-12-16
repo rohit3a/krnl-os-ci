@@ -16,10 +16,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { errorText } from '@/lib/errors';
+import { useAuth } from '@/auth';
 import { conflictDocId, documentUrl, parseImportedDocument, readableError } from './document';
 import { uploadDocumentAttachment } from './attachments';
-import { placeImages, takeInlineImages, withoutPendingImages } from './importImages';
-import { useAuth } from '@/auth';
+import { alreadyImported, importWithImages } from './importImages';
 
 type PendingImport = ReturnType<typeof parseImportedDocument> & {
   sourceId: string;
@@ -27,6 +27,11 @@ type PendingImport = ReturnType<typeof parseImportedDocument> & {
   filename: string;
 };
 type LatestDocument = { doc: Doc<'docs'>; revision: number; baseVersion: number; markdown: string };
+
+const versionsOf = (version: LatestDocument) => ({
+  expectedRevision: version.revision,
+  baseVersion: version.baseVersion,
+});
 
 type ImportTarget = { workspaceId: Id<'workspaces'>; projectId?: Id<'projects'>; folderId?: Id<'folders'> };
 
@@ -71,40 +76,29 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
         ...content,
         ...(copy ? { sourceId: `${file.sourceId}:copy:${crypto.randomUUID()}` } : {}),
       };
-      const versions = version ? { expectedRevision: version.revision, baseVersion: version.baseVersion } : {};
-      const inline = content.markdown === undefined ? undefined : takeInlineImages(content.markdown);
-      let result: Awaited<ReturnType<typeof importDocument>>;
-      if (inline?.images.length) {
-        // Images inside the file become the page's own files: the page is made without them, they are uploaded
-        // to it, and then it is written again with each image in its place.
-        const first = await importDocument({
-          ...place,
-          markdown: withoutPendingImages(inline.markdown),
-          sourceHash: `${file.sourceHash}:images`,
-          ...versions,
-        });
-        const addresses = new Map<string, string>();
-        try {
-          for (const image of inline.images) {
-            const uploaded = await uploadDocumentAttachment(first.docId, image.file, getAccessToken);
-            addresses.set(image.marker, `atlas://file/${uploaded.storageId}`);
-          }
-        } catch (error) {
-          setPending(null);
-          toast.error(`The page was imported without its images. ${readableError(error, errorText)}`);
-          navigate(documentUrl({ _id: first.docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
-          return;
-        }
-        result = await importDocument({
-          ...place,
-          markdown: placeImages(inline.markdown, addresses),
-          expectedRevision: first.revision,
-          baseVersion: first.baseVersion,
-        });
-      } else result = await importDocument({ ...place, ...versions });
-      toast.success(result.changed ? 'Document imported as a draft' : 'This source is already up to date');
+      const open = (docId: Id<'docs'>) =>
+        navigate(documentUrl({ _id: docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
+      const { markdown, sourceHash, ...rest } = place;
+      const { result, failed } =
+        markdown === undefined
+          ? { result: await importDocument({ ...place, ...(version ? versionsOf(version) : {}) }), failed: undefined }
+          : await importWithImages(
+              {
+                importDocument: (args) => importDocument({ ...rest, ...args }),
+                upload: async (docId, image) =>
+                  `atlas://file/${(await uploadDocumentAttachment(docId, image, getAccessToken)).storageId}`,
+              },
+              { markdown, sourceHash },
+              version && !copy ? { docId: version.doc._id, ...versionsOf(version) } : undefined,
+            );
       setPending(null);
-      navigate(documentUrl({ _id: result.docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
+      setLatest(null);
+      if (failed) {
+        toast.error(
+          `The page was imported without its images. ${readableError(failed, errorText)} Import the file again to add them.`,
+        );
+      } else toast.success(result.changed ? 'Document imported as a draft' : 'This source is already up to date');
+      open(result.docId);
     } catch (error) {
       const existingId = conflictDocId(error);
       if (existingId) {
@@ -112,6 +106,13 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
         setLatest(null);
         try {
           const current = (await exportPage({ docId: existingId })) as LatestDocument;
+          if (alreadyImported(current, file.sourceHash)) {
+            // A file with images is sent under a hash of its own first, so an unchanged file collides with itself.
+            setPending(null);
+            toast.success('This source is already up to date');
+            navigate(documentUrl({ _id: existingId, workspaceId, projectId: current.doc.projectId ?? projectId }));
+            return;
+          }
           setLatest(current);
           setMessage('The existing document changed. Review its latest content before replacing it.');
         } catch (readError) {

@@ -299,7 +299,7 @@ function DocumentPage() {
   const exportMarkdown = async (copy: boolean) => {
     setBusy(true);
     try {
-      const exported = await readableExport({ docId: doc._id });
+      const exported = await readableExport({ docId: doc._id, images: !copy });
       if (copy) {
         await navigator.clipboard.writeText(exported.markdown);
         toast.success('Copied as Markdown');
