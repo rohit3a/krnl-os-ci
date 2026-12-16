@@ -118,6 +118,17 @@ describe('readable Markdown', () => {
     expect(left).toBe(1);
   });
 
+  test("a database view links to the database from the root; a live app page is named", async () => {
+    const { markdown } = await readableMarkdown(
+      [
+        { type: 'databaseView', props: { databaseName: 'Venues', viewName: 'Table', url: '/w/ws1/p/p1/databases/db1?view=v1' } },
+        { type: 'appPage', props: { pageId: 'ap1' } },
+      ],
+      { origin: ORIGIN },
+    );
+    expect(markdown).toBe('[Venues · Table](/w/ws1/p/p1/databases/db1?view=v1)\n\n*Not included: an app page*\n');
+  });
+
   test('headings, lists, checks, quotes, code and styles read as Markdown', async () => {
     const { markdown } = await readableMarkdown(
       [

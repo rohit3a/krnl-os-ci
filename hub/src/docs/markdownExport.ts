@@ -272,6 +272,8 @@ function other(block: ExportBlock, origin: string, images: Map<string, string | 
   else if (label) lines.push(escape(label));
   const body = Array.isArray(block.content) ? inline(block.content, origin) : '';
   if (body) lines.push(...(lines.length ? [''] : []), ...body.split('\n'));
+  // A block with no text and no address (a live app page) is named, so the reader knows something was there.
+  if (!lines.length) lines.push(`*${escape(`Not included: ${block.type === 'appPage' ? 'an app page' : 'a block'}`)}*`);
   return [...lines, ...flat(block.children ?? [], origin, images)];
 }
 
