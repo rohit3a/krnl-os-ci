@@ -10,7 +10,9 @@ import { useWorkspace } from '@/shell/workspace';
 import { cn } from '@/lib/utils';
 import { isFormCandidate } from '@/lib/members';
 import { useNoRun, useRunAvailability } from '@/agents/useRunAvailability';
-import { encodeMentions, shiftMentions, type Mention } from './mentionText';
+import { encodeMentions, mentionedIds, shiftMentions, type Mention } from './mentionText';
+import { readChatDraft, writeChatDraft, type Unsent } from './drafts';
+import { NO_ONE_MENTIONED } from './feed';
 import { agentDevice, agentOwnName, matchMentions, type Candidate } from './mentionPicker';
 import { agentsToConfirm, skipAgents, skippedAgents } from './confirmAgents';
 import { RunConfirm } from './RunConfirm';
@@ -30,8 +32,6 @@ export function useMentionables(): Candidate[] {
   return useMemo(() => (rows ?? []).filter((c) => !isFormCandidate(c)), [rows]);
 }
 
-/** A send that failed while the box already holds another draft: kept aside, not merged into it. */
-type Unsent = { text: string; question: boolean; mentions: Mention[] };
 
 export const Composer = forwardRef<
   ComposerHandle,
@@ -56,8 +56,11 @@ export const Composer = forwardRef<
     /** The channel or issue files are uploaded for. Without it, or where the backend takes no files, the box
      *  offers no way to attach. */
     attach?: UploadTarget;
+    /** Where the half-written message is kept on this device (drafts.ts), so a reload brings it back. Set it on the
+     *  box of a channel or thread; an edit or comment box keeps none. Read once, when the box opens. */
+    draft?: string;
   }
->(function Composer({ placeholder, onSend, disabled: readOnly, pending, onArrowUpEmpty, allowQuestion = true, initial, onCancel, compact, projectId, label, action, noRuns, attach }, ref) {
+>(function Composer({ placeholder, onSend, disabled: readOnly, pending, onArrowUpEmpty, allowQuestion = true, initial, onCancel, compact, projectId, label, action, noRuns, attach, draft }, ref) {
   const disabled = readOnly || pending;
   const limits = useAttachLimits();
   const uploads = useUploads(attach ?? null, attach ? limits : null);
@@ -65,14 +68,15 @@ export const Composer = forwardRef<
   const people = useMentionables();
   const availability = useRunAvailability();
   const noRun = useNoRun(projectId);
-  const [text, setText] = useState(initial?.text ?? '');
-  const [question, setQuestion] = useState(false);
+  const [kept] = useState(() => (draft ? readChatDraft(draft) : null));
+  const [text, setText] = useState(initial?.text ?? kept?.text ?? '');
+  const [question, setQuestion] = useState(kept?.question ?? false);
   const [query, setQuery] = useState<{ start: number; q: string } | null>(null);
   const [active, setActive] = useState(0);
-  const [unsent, setUnsent] = useState<Unsent[]>([]);
+  const [unsent, setUnsent] = useState<Unsent[]>(kept?.unsent ?? []);
   // Agents this message would start a run of, while the person is asked. `n` makes each ask a fresh dialog.
   const [asking, setAsking] = useState<{ agents: Candidate[]; open: boolean; n: number } | null>(null);
-  const mentions = useRef<Mention[]>(initial?.mentions ?? []);
+  const mentions = useRef<Mention[]>(initial?.mentions ?? kept?.mentions ?? []);
   // A message waits for its files: none still uploading, none that failed and is still in the box.
   const filesSettled = !uploads.busy && !uploads.failed;
   const [sendingFiles, setSendingFiles] = useState(false);
@@ -82,6 +86,12 @@ export const Composer = forwardRef<
   useEffect(() => {
     latest.current = text;
   });
+
+  // Keep the box on this device as it changes. Sending empties the box, so the draft goes with it; a send that fails
+  // puts the text back (or aside), and so back into the draft.
+  useEffect(() => {
+    if (draft) writeChatDraft(draft, { text, question, mentions: mentions.current, unsent });
+  }, [draft, text, question, unsent]);
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -209,6 +219,8 @@ export const Composer = forwardRef<
   const optionId = (i: number) => `${listId}-opt-${i}`;
 
   const filled = !!text.trim() || uploads.ready.length > 0;
+  // A question goes to whoever it mentions. With nobody mentioned it reaches no one: say so before it is sent.
+  const unasked = allowQuestion && !onCancel && question && !mentionedIds(encodeMentions(text, mentions.current)).length;
   const sendButton = (
     <Hint label={onCancel ? null : uploads.busy ? 'Wait for the files to upload' : uploads.failed ? 'Remove the files that did not upload first' : 'Send'}>
       <Button
@@ -247,6 +259,12 @@ export const Composer = forwardRef<
         </span>
       )}
       <UploadTray uploads={uploads} className="w-full px-2 pt-2" />
+      {unasked && (
+        <p data-unasked className="flex w-full items-center gap-1.5 px-3 pt-2 text-xs text-muted-foreground" role="status">
+          <CircleHelp className="size-3.5 shrink-0 text-warning-fg" aria-hidden />
+          <span>{NO_ONE_MENTIONED}. Mention someone with @ so the question reaches them.</span>
+        </p>
+      )}
       {listOpen && (
         <ul id={listId} role="listbox" aria-label="Mention someone" className="absolute bottom-full left-0 z-(--z-layer) mb-1 max-h-[min(calc(var(--spacing)*70),45vh)] w-80 max-w-full overflow-y-auto rounded-lg bg-popover p-1 shadow-float">
           {[
