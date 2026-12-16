@@ -130,3 +130,35 @@ export function kitState(s: Device['status'], latest: string | null, now: number
             : null;
   return { needsUpdate, behind, updating, word };
 }
+
+type Waiting = { n: { kind: string; preview?: string | null; title: string }; older?: boolean };
+
+/**
+ * The questions that wait on you: open, not snoozed (the inbox list leaves those out) and not moved to Older, as
+ * the server's waitingCount counts them for the orange Inbox count. A question that has gone quiet for a week sits
+ * under Older in the Inbox and no longer waits.
+ */
+export const waitingQuestions = <T extends Waiting>(items: T[]): T[] => items.filter((i) => i.n.kind === 'question' && !i.older);
+
+/**
+ * What an agent asked, in its own words. A question's preview is the message as written, so it opens with whoever it
+ * was put to ("@Verify Owner Which venue?"): those leading names go, longest first so a name with a space in it is
+ * taken whole. A name counts only when a space, punctuation or the end follows it, so "@Bea_bot" is not "@Bea". A
+ * leading "@" that names nobody here now (someone renamed or removed, a session) goes as one word. Names later in
+ * the question stay. With no words left, the notice's own title stands in.
+ */
+export function questionText(item: Waiting, names: string[]): string {
+  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const ends = (c: string) => c === '' || /[\s,.:;!?]/.test(c);
+  let text = (item.n.preview ?? '').trim();
+  while (text.startsWith('@')) {
+    const name = known.find((k) => text.slice(1, k.length + 1).toLowerCase() === k.toLowerCase() && ends(text.charAt(k.length + 1)));
+    text = text.slice(name ? name.length + 1 : /^@\S*/.exec(text)![0].length).replace(/^[\s,:;]+/, '');
+  }
+  return /[\p{L}\p{N}]/u.test(text) ? text : item.n.title;
+}
+
+/** Where a question was asked, as the server names it in the notice ("… mentioned you in Launch", "… in #general"). */
+export function questionWhere(item: Waiting): string | undefined {
+  return / mentioned you in (.+)$/.exec(item.n.title)?.[1];
+}

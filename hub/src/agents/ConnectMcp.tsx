@@ -3,7 +3,7 @@ import { useMutation, usePaginatedQuery, useQuery } from 'convex/react';
 import { useAuth, type McpDecision, type McpHandoff } from '@/auth';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { ArrowLeft, BadgeCheck, ChevronDown, Copy, Plug, Unplug, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, ChevronDown, Copy, Plug, Plus, Unplug, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
@@ -13,6 +13,7 @@ import { List, ListRow } from '@/components/ui/list-row';
 import { ListSkeleton, Skeleton } from '@/components/ui/skeleton';
 import { AgentGlyph } from '@/components/texture/AgentGlyph';
 import { Hint } from '@/components/Hint';
+import { Toolbar } from '@/components/ui/toolbar';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -618,21 +619,22 @@ export function McpConnectionsPage() {
       <PageHeader
         trail={[{ label: 'Connections' }]}
         actions={
-          <>
-            <CopyServerUrl />
-            <Hint label={mobile ? 'Connect a client' : undefined}>
-              <Button
-                variant="ghost"
-                size={mobile ? 'icon-sm' : 'sm'}
-                aria-label={mobile ? 'Connect a client' : undefined}
-                aria-haspopup="dialog"
-                onClick={() => setConnecting(true)}
-              >
+          mobile ? (
+            // A phone shows no Hints: the one action stays an icon, as everywhere, and copying the address is named
+            // in the "⋯" menu rather than a second bare icon.
+            <Toolbar
+              action={{ label: 'Connect a client', icon: Plus, onClick: () => setConnecting(true), haspopup: 'dialog' }}
+              more={[{ id: 'copy', label: 'Copy server URL', icon: Copy, onSelect: () => void copyServerUrl() }]}
+            />
+          ) : (
+            <>
+              <CopyServerUrl />
+              <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setConnecting(true)}>
                 <Plug aria-hidden />
-                {!mobile && 'Connect a client'}
+                Connect a client
               </Button>
-            </Hint>
-          </>
+            </>
+          )
         }
       />
       <PageBody width="list">
@@ -686,13 +688,18 @@ export function ConnectClient({ onClose }: { onClose: () => void }) {
             Claude Code, Codex and other assistants can then search and work in KRNL OS, with the access you allow.
           </DialogDescription>
         </DialogHeader>
-        <ClientRecipe api={api} />
-        {isLoopbackOrigin(api) && (
-          <p className="text-sm text-muted-foreground" role="note">
-            This workspace is on this computer, so claude.ai, ChatGPT and Claude Desktop cannot reach it: they connect
-            from their own servers. To use them, make a workspace on KRNL Cloud (Settings → Sharing).
-          </p>
-        )}
+        {/* The note ends each recipe, so the room a shorter recipe leaves falls under it, not between them. */}
+        <ClientRecipe
+          api={api}
+          footer={
+            isLoopbackOrigin(api) && (
+              <p className="text-sm text-muted-foreground" role="note">
+                This workspace is on this computer, so claude.ai, ChatGPT and Claude Desktop cannot reach it: they
+                connect from their own servers. To use them, make a workspace on KRNL Cloud (Settings → Sharing).
+              </p>
+            )
+          }
+        />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             Close
@@ -714,13 +721,14 @@ function ServerUrl() {
 }
 
 /** Copies the server URL. In the header it is labelled; beside the address it is an icon with a Hint. */
+async function copyServerUrl() {
+  if (await copyText(serverUrl())) toast.success('Server URL copied');
+}
+
 function CopyServerUrl({ icon }: { icon?: boolean }) {
-  const copy = async () => {
-    if (await copyText(serverUrl())) toast.success('Server URL copied');
-  };
   return (
     <Hint label={icon ? 'Copy server URL' : serverUrl()}>
-      <Button variant="ghost" size={icon ? 'icon-sm' : 'sm'} aria-label="Copy server URL" onClick={() => void copy()}>
+      <Button variant="ghost" size={icon ? 'icon-sm' : 'sm'} aria-label="Copy server URL" onClick={() => void copyServerUrl()}>
         <Copy />
         {!icon && <span className="max-md:sr-only">Copy server URL</span>}
       </Button>
