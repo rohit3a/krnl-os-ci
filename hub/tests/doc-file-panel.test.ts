@@ -2,7 +2,7 @@
 // browser's "Choose File  No file chosen", and while it is open the blocks after it move down so it covers none.
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { PANEL_GAP, roomBelow } from '../src/docs/filePanelRoom';
+import { PANEL_GAP, roomBelow, WEB_LINK } from '../src/docs/filePanelRoom';
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 
@@ -26,6 +26,19 @@ test("the editor uses the app's panel in place of BlockNote's, always below its 
 test("the panel's file field is hidden behind a Button, and the panel reserves its room", () => {
   const panel = read('docs/FilePanel.tsx');
   expect(panel).toMatch(/<Input\s+ref=\{picker\}\s+type="file"[\s\S]*?className="hidden"[\s\S]*?tabIndex=\{-1\}/);
-  expect(panel).toMatch(/<Button variant="secondary" disabled=\{busy\} onClick=\{\(\) => picker\.current\?\.click\(\)\}>/);
+  expect(panel).toMatch(/<Button variant="secondary" disabled=\{busy\}[^>]*onClick=\{\(\) => picker\.current\?\.click\(\)\}>/);
+  // While it uploads the label stays and a spinner takes the icon's place (spec 3.8).
+  expect(panel).toMatch(/\{busy \? <Loader2 className="animate-spin" aria-hidden \/> : <Upload aria-hidden \/>\}\s*Choose \{kind\.short\}/);
   expect(panel).toContain('<style>{roomBelow(blockId, height)}</style>');
+});
+
+test('a link must be a web address', () => {
+  expect(WEB_LINK.test('https://example.com/a.png')).toBe(true);
+  expect(WEB_LINK.test('http://example.com/a.png')).toBe(true);
+  expect(WEB_LINK.test('javascript:alert(1)')).toBe(false);
+  expect(WEB_LINK.test('data:image/png;base64,AAAA')).toBe(false);
+  expect(WEB_LINK.test('example.com/a.png')).toBe(false);
+  const panel = read('docs/FilePanel.tsx');
+  expect(panel).toMatch(/if \(!WEB_LINK\.test\(url\)\)/);
+  expect(panel).toContain('noValidate');
 });

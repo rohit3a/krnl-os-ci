@@ -10,3 +10,6 @@ export function roomBelow(blockId: string, height: number) {
   if (!height || !/^[A-Za-z0-9_-]+$/.test(blockId)) return '';
   return `.document-editor .bn-block-outer[data-id="${blockId}"] { margin-bottom: ${Math.ceil(height) + PANEL_GAP}px; }`;
 }
+
+/** Only a web address can be shown or played from a link; anything else (`javascript:`, `data:`) is refused. */
+export const WEB_LINK = /^https?:\/\/\S+$/i;
