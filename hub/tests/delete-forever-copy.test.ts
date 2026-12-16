@@ -43,7 +43,7 @@ describe('typing the name to confirm', () => {
 
 describe('the question in words', () => {
   it('asks to delete an issue, not to delete it forever, since it has no archive', () => {
-    expect(deleteWords('issue', 'KS-12')).toEqual({ title: 'Delete KS-12?', button: 'Delete', done: 'KS-12 deleted' });
+    expect(deleteWords('issue', 'KS-12')).toEqual({ title: 'Delete KS-12?', button: 'Delete', done: 'KS-12 is deleted' });
     expect(deleteWords('issue', undefined).title).toBe('Delete issue');
   });
 
@@ -51,6 +51,7 @@ describe('the question in words', () => {
     for (const kind of ['doc', 'database', 'row', 'board', 'channel', 'project'] as const)
       expect(deleteWords(kind, 'Plan')).toMatchObject({ title: 'Delete “Plan” forever?', button: 'Delete forever' });
     expect(deleteWords('doc', undefined).title).toBe('Delete forever');
+    expect(deleteWords('issue', 'KS-12', true)).toMatchObject({ title: 'Delete “KS-12” forever?', button: 'Delete forever' });
   });
 
   it('joins a list as a sentence does', () => {
@@ -58,5 +59,6 @@ describe('the question in words', () => {
     expect(inWords(['1 file'])).toBe('1 file');
     expect(inWords(['3 pages', '1 file'])).toBe('3 pages and 1 file');
     expect(inWords(['3 pages', '2 boards', '1 file'])).toBe('3 pages, 2 boards and 1 file');
+    expect(inWords(['4 comments and changes', '2 files'])).toBe('4 comments and changes, and 2 files');
   });
 });

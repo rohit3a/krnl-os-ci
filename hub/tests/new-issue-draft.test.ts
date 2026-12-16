@@ -7,6 +7,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { getFunctionName, type FunctionReference } from 'convex/server';
 import { WorkspaceContext, type WorkspaceData } from '../src/shell/workspace';
 import type { Perms } from '../src/shell/access';
 import type { Id } from '../convex/_generated/dataModel';
@@ -28,9 +29,19 @@ const backend = vi.hoisted(() => ({
     id: 'i1',
     key: 'LAU-1',
   })),
+  /** Who can be assigned. */
+  people: [{ id: 'm2', name: 'Ada Lovelace', kind: 'human' }],
+  /** Issues by id, as `issues:get` answers: null for one deleted or out of sight. */
+  issues: {} as Record<string, { issue: { projectId: string } } | null>,
 }));
 vi.mock('../src/backend/react', () => ({
-  useQuery: () => undefined,
+  useQuery: (ref: FunctionReference<'query'>, args: unknown) => {
+    if (args === 'skip') return undefined;
+    const name = getFunctionName(ref);
+    if (name === 'members:mentionable') return backend.people;
+    if (name === 'issues:get') return backend.issues[(args as { issueId: string }).issueId];
+    return undefined;
+  },
   useMutation: () => backend.create,
   useAction: () => vi.fn(),
   useConvex: () => ({ refresh: vi.fn(), homeId: backend.home }),
@@ -67,7 +78,7 @@ const workspaceOf = (workspaceId: string, memberId: string) =>
       { project: { _id: 'p2', name: 'Ops', color: '#4f46e5' }, perms: FULL },
     ],
     channels: [],
-    folders: [],
+    folders: [{ _id: 'f1', projectId: 'p1', name: 'Venues', order: 0 }],
   }) as unknown as WorkspaceData;
 
 const draft = (more: Partial<IssueDraft> = {}): IssueDraft => ({
@@ -94,7 +105,9 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   backend.home = 'local';
-  backend.create.mockClear();
+  backend.create.mockReset();
+  backend.create.mockResolvedValue({ id: 'i1', key: 'LAU-1' });
+  backend.issues = {};
   tab = fakeLocks();
   Object.defineProperty(navigator, 'locks', { value: tab.locks, configurable: true });
   host = document.body.appendChild(document.createElement('div'));
@@ -258,7 +271,7 @@ describe('in the dialog', () => {
   test('two tabs: each keeps its own, and one still open in the other tab is not offered', async () => {
     // The other tab is writing an issue now: its draft is kept and its lock held.
     const prefix = draftPrefix('local', 'w1', 'm1');
-    saveDraft(prefix, 'other-tab', draft({ title: 'Written next door', savedAt: Date.now() }));
+    saveDraft(prefix, 'other-tab', draft({ title: 'Written next door', savedAt: Date.now() - 1_000 }));
     tab.held.add(lockName(`${prefix}other-tab`));
 
     await show();
@@ -267,12 +280,133 @@ describe('in the dialog', () => {
     // Both are kept, neither over the other.
     expect(kept()).toHaveLength(2);
     expect(localStorage.getItem(`${prefix}other-tab`)).toContain('Written next door');
+    // This dialog holds its own entry while it is open, and lets go when it closes.
+    const mine = kept().find((k) => !k.endsWith('other-tab'))!;
+    expect(tab.held.has(lockName(mine))).toBe(true);
+    await show({ open: false });
+    await vi.waitFor(() => expect(tab.held.has(lockName(mine))).toBe(false));
 
-    // The other tab closes, or crashes: its lock goes, and its draft is offered.
+    // The other tab closes, or crashes: its lock goes. Here the newest is offered first, and once that is discarded,
+    // the other tab's.
     tab.held.delete(lockName(`${prefix}other-tab`));
+    await show();
+    expect(offer()?.textContent).toContain('Written here');
+    await act(async () => button('Discard')!.click());
+    await act(async () => {});
+    expect(offer()?.textContent).toContain('Written next door');
+  });
+
+  test('a dialog open in one tab keeps its draft from the dialog opened in another', async () => {
+    await show();
+    await type(titleField(), 'Tab one is writing this');
+
+    // A second dialog, as another tab would open it, while the first is still open.
+    const other = document.body.appendChild(document.createElement('div'));
+    const otherRoot = createRoot(other);
+    const second = (open: boolean) =>
+      act(async () =>
+        otherRoot.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(
+              WorkspaceContext,
+              { value: workspaceOf('w1', 'm1') },
+              createElement(NewIssueDialog, { projectId: 'p1' as Id<'projects'>, open, onOpenChange: () => {} }),
+            ),
+          ),
+        ),
+      );
+    await second(true);
+    await act(async () => {});
+    expect(document.querySelectorAll('[data-slot=issue-draft-offer]')).toHaveLength(0);
+
+    // The first tab goes away without making it: the second offers it the next time it opens.
+    await reload();
+    await second(false);
+    await second(true);
+    await act(async () => {});
+    expect(offer()?.textContent).toContain('Tab one is writing this');
+    await act(() => otherRoot.unmount());
+    other.remove();
+  });
+
+  test('the person, folder and parent kept in a draft come back while they are still there', async () => {
+    backend.issues = { i7: { issue: { projectId: 'p1' } } };
+    localStorage.setItem(
+      `${draftPrefix('local', 'w1', 'm1')}old`,
+      JSON.stringify(draft({ assigneeId: 'm2', folderId: 'f1', parent: { _id: 'i7', key: 'LAU-7' } })),
+    );
+    await show();
+    await act(async () => button('Restore')!.click());
+    expect(document.querySelector('[data-slot=dialog-title]')?.textContent).toBe('New sub-issue of LAU-7');
+    await createIt();
+    expect(backend.create.mock.calls[0][0]).toMatchObject({ assigneeId: 'm2', folderId: 'f1', parentId: 'i7' });
+  });
+
+  test('what a draft can no longer reach is dropped on restore, so the issue is not refused', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    // A project this person can no longer file in, a folder and a parent there, someone who has left, a lost status.
+    localStorage.setItem(
+      `${prefix}old`,
+      JSON.stringify(
+        draft({
+          projectId: 'p3',
+          folderId: 'f9',
+          parent: { _id: 'i8', key: 'OLD-8' },
+          assigneeId: 'm-left',
+          status: 'someday',
+        }),
+      ),
+    );
+    await show();
+    await act(async () => button('Restore')!.click());
+    await createIt();
+    const sent = backend.create.mock.calls[0][0];
+    expect(sent).toMatchObject({ projectId: 'p1', status: 'todo', title: 'Book the venue' });
+    expect(sent.folderId).toBeUndefined();
+    expect(sent.parentId).toBeUndefined();
+    expect(sent.assigneeId).toBeUndefined();
+  });
+
+  test('a parent deleted since the draft was kept is dropped, in the heading and the create call', async () => {
+    backend.issues = { i7: null };
+    localStorage.setItem(
+      `${draftPrefix('local', 'w1', 'm1')}old`,
+      JSON.stringify(draft({ parent: { _id: 'i7', key: 'LAU-7' } })),
+    );
+    await show();
+    await act(async () => button('Restore')!.click());
+    expect(document.querySelector('[data-slot=dialog-title]')?.textContent).toBe('New issue');
+    await createIt();
+    expect(backend.create.mock.calls[0][0].parentId).toBeUndefined();
+  });
+
+  test('a create that fails keeps the draft', async () => {
+    backend.create.mockRejectedValueOnce(new Error('Offline'));
+    await show();
+    await type(titleField(), 'Order the banners');
+    await createIt();
+    expect(backend.create).toHaveBeenCalledTimes(1);
+    expect(kept()).toHaveLength(1);
     await reload();
     await show();
-    expect(offer()?.textContent).toMatch(/Written (next door|here)/);
+    expect(offer()?.textContent).toContain('Order the banners');
+  });
+
+  test('with Create more on, each issue made clears its draft and the next one keeps its own', async () => {
+    await show();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-slot=switch]')!.click());
+    await type(titleField(), 'First of many');
+    expect(kept()).toHaveLength(1);
+    await createIt();
+    expect(backend.create).toHaveBeenCalledTimes(1);
+    expect(kept()).toHaveLength(0);
+    expect(titleField().value).toBe('');
+
+    await type(titleField(), 'Second of many');
+    expect(kept()).toHaveLength(1);
+    expect(localStorage.getItem(kept()[0])).toContain('Second of many');
   });
 });
 
@@ -319,8 +453,21 @@ describe('the store', () => {
     holdDraft(draftPrefix('local', 'w2', 'm1'), 'b', locks);
     expect([...(await heldDrafts(prefix, locks))]).toEqual(['a']);
     release();
-    await new Promise((r) => setTimeout(r, 0));
-    expect([...(await heldDrafts(prefix, locks))]).toEqual([]);
+    await vi.waitFor(async () => expect([...(await heldDrafts(prefix, locks))]).toEqual([]));
+  });
+
+  test('a save that storage refuses says so', () => {
+    const full = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('Full', 'QuotaExceededError');
+      },
+      removeItem: () => {},
+      key: () => null,
+      length: 0,
+    };
+    expect(saveDraft(prefix, 'a', draft(), full)).toBe(false);
+    expect(saveDraft(prefix, 'a', draft())).toBe(true);
   });
 
   test('without Web Locks nothing is held and every draft is offered', async () => {

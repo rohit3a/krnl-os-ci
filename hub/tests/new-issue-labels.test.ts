@@ -156,3 +156,11 @@ test('an issue made without labels sends none', async () => {
   expect(create).toHaveBeenCalledTimes(1);
   expect(create.mock.calls[0][0].labels).toBeUndefined();
 });
+
+test('past two labels the chip shows a count, so it keeps near one width; its name still says them all', async () => {
+  await addLabel('docs');
+  await addLabel('urgent');
+  await addLabel('launch');
+  expect(labelsChip().textContent).toBe('docs, urgent +1');
+  expect(labelsChip().getAttribute('aria-label')).toBe('Labels: docs, urgent, launch. Change labels');
+});

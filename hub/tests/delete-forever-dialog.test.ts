@@ -7,6 +7,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getFunctionName, type FunctionReference } from 'convex/server';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { toast } from 'sonner';
 
 const backend = vi.hoisted(() => ({
   preview: undefined as unknown,
@@ -156,7 +157,7 @@ test('an issue with comments and files names them in one line, then what stays',
     stays: ['Chat messages about it stay in their channels.'],
   });
   await ask('issue');
-  expect(text()).toContain('Also deleted: 4 comments and changes and 2 files.');
+  expect(text()).toContain('Also deleted: 4 comments and changes, and 2 files.');
   expect(text()).toContain('Chat messages about it stay in their channels.');
 });
 
@@ -173,6 +174,34 @@ test('a count that stopped early says at least', async () => {
   backend.preview = preview({ name: 'Launch', goes: [{ count: 500, words: 'issues' }], more: true });
   await ask('project', { archived: true });
   expect(text()).toContain('Also deleted: at least 500 issues.');
+});
+
+test('what stays is said for anything but an issue, even when nothing else goes', async () => {
+  backend.preview = preview({ name: 'Launch', stays: ['The GitHub installation stays connected.'] });
+  await ask('project', { archived: true });
+  expect(text()).toContain('The GitHub installation stays connected.');
+  expect(text()).not.toContain('Also deleted');
+});
+
+test('pages beneath a page are named, and a delete that stopped part way says what is left', async () => {
+  backend.preview = preview({
+    name: 'Launch plan',
+    goes: [{ count: 2, words: 'pages' }],
+    pages: ['Venue', 'Press'],
+    deleting: true,
+  });
+  await ask('doc', { archived: true });
+  expect(text()).toContain('Left to delete: 2 pages.');
+  expect(text()).toContain('Pages beneath it include “Venue”, “Press”.');
+});
+
+test('an issue deleted says so in a sentence', async () => {
+  const success = vi.spyOn(toast, 'success');
+  backend.preview = preview({ name: 'KS-12' });
+  await ask('issue');
+  await submit();
+  await vi.waitFor(() => expect(success).toHaveBeenCalledWith('KS-12 is deleted'));
+  success.mockRestore();
 });
 
 async function askMany(more: { archived?: boolean } = {}) {

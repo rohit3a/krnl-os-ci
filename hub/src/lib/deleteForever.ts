@@ -36,7 +36,7 @@ export function cannotUndo(kinds: DeleteTarget['kind'] | readonly DeleteTarget['
 }
 
 /** Kinds that ask for their name to be typed before they go: a project or a database (spec 3.11). The rest, an
- *  issue included, ask once and go when Delete forever is pressed. A workspace asks in its own dialog. */
+ *  issue included, ask once and go when the button is pressed. A workspace asks in its own dialog. */
 const TYPED: ReadonlySet<DeleteTarget['kind']> = new Set<DeleteTarget['kind']>(['project', 'database']);
 
 /** Whether deleting this kind for good asks for its name to be typed. */
@@ -50,13 +50,23 @@ export const saysForever = (kind: DeleteTarget['kind'], archived = false) => arc
 export function deleteWords(kind: DeleteTarget['kind'], name: string | undefined, archived = false) {
   const forever = saysForever(kind, archived);
   return {
-    title: name === undefined ? (forever ? 'Delete forever' : `Delete ${NOUN[kind]}`) : forever ? `Delete “${name}” forever?` : `Delete ${name}?`,
+    title:
+      name === undefined
+        ? forever
+          ? 'Delete forever'
+          : `Delete ${NOUN[kind]}`
+        : forever
+          ? `Delete “${name}” forever?`
+          : `Delete ${name}?`,
     button: forever ? 'Delete forever' : 'Delete',
-    done: forever ? `${name} is deleted for good` : `${name} deleted`,
+    done: forever ? `${name} is deleted for good` : `${name} is deleted`,
   };
 }
 
-/** "3 pages, 2 boards and 1 file": a list said as one sentence says it. */
+/** "3 pages, 2 boards and 1 file": a list said as one sentence says it. When a part has an "and" of its own
+ *  ("comments and changes"), a comma before the last "and" keeps the parts apart. */
 export function inWords(parts: readonly string[]) {
-  return parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  if (parts.length < 2) return parts[0] ?? '';
+  const and = parts.some((p) => p.includes(' and ')) ? ', and ' : ' and ';
+  return `${parts.slice(0, -1).join(', ')}${and}${parts[parts.length - 1]}`;
 }
