@@ -6,7 +6,8 @@
  * - A table is a GFM table. Its first row is the header, as Markdown needs one.
  * - An image is a `data:` address inside the file, so the file shows it when it is opened alone, mailed or moved.
  *   A file beside the .md would be lost as soon as the .md travels without it. The image's name rides as the
- *   link's title, which Import reads back (src/knowledge/importImages.ts).
+ *   link's title, which Import gives the uploaded file (src/knowledge/importImages.ts); the block itself comes
+ *   back without a name. Past a size budget an image is named instead, so the file stays importable.
  * - A link to a page of this workspace is written from the root (`/w/.../docs/...`), without the address it was
  *   made on: the desktop app's port changes every launch. Import records it as a page link again.
  * - A mention stays `[@Name](mention:id)`, which reads as the name and comes back as the mention.
@@ -85,12 +86,14 @@ const ENTITY: Record<string, string> = {
 
 /** Inside a table cell a `|` ends the cell, even in code or an address, unless it is written `\|`. */
 const pipes = (value: string, cell: boolean) => (cell ? value.replace(/\|/g, '\\|') : value);
+/** A bare address in a cell: GFM would keep a backslash as part of the link, so the `|` is percent-encoded. */
+const bare = (url: string, cell: boolean) => (cell ? url.replace(/\|/g, '%7C') : url);
 
 function escape(value: string, cell = false) {
   let out = '';
   let at = 0;
   for (const match of value.matchAll(BARE_URL)) {
-    out += escapeText(value.slice(at, match.index)) + pipes(match[0], cell);
+    out += escapeText(value.slice(at, match.index)) + bare(match[0], cell);
     at = match.index + match[0].length;
     const next = value[at];
     if (next && ENTITY[next]) {
@@ -204,9 +207,14 @@ type Rendered = { lines: string[]; list?: string };
 type Files = { own: (url: string) => boolean; inside: Map<string, string | undefined> };
 
 const WEB = /^https?:\/\//i;
+/** A signed file link of any KRNL OS server, this one or another (an earlier desktop launch, another home): it
+ *  carries a download token, so it is never written out even when this page cannot read it. */
+const STORAGE_LINK = /^https?:\/\/[^/?#]+\/api\/storage\/[^?#]*\?(?:[^#]*&)?(?:storageId|token)=/i;
 /** The page's own file, whatever its address looks like. */
 const ownFile = (url: string, own?: (url: string) => boolean) =>
-  url.startsWith('atlas://') || (WEB.test(url) && !!own?.(url)) || (!WEB.test(url) && !url.startsWith('data:'));
+  url.startsWith('atlas://') ||
+  (WEB.test(url) && (STORAGE_LINK.test(url) || !!own?.(url))) ||
+  (!WEB.test(url) && !url.startsWith('data:'));
 
 function render(blocks: ExportBlock[], origin: string, images: Files): string[] {
   const out: string[] = [];

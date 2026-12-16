@@ -127,12 +127,13 @@ describe('readable Markdown', () => {
   });
 
   test("a signed address of the page's own file is never written out, only its bytes", async () => {
-    const signed = `${ORIGIN}/api/storage/get?storageId=kg2038kx88qftw1xnys9m4dc1zh863hq&token=secret-token`;
-    const own = (url: string) => url.includes('/api/storage/');
+    // A link signed by an earlier desktop launch, on another port: no `own` check knows it, and it still stays out.
+    const signed = 'http://127.0.0.1:51234/api/storage/get?storageId=kg2038kx88qftw1xnys9m4dc1zh863hq&token=secret-token';
     const blocks: ExportBlock[] = [
       { type: 'image', props: { url: signed, name: 'banner.png' } },
       { type: 'file', props: { url: signed, name: 'budget.xlsx' } },
     ];
+    const own = () => false;
     const inlined = await readableMarkdown(blocks, { origin: ORIGIN, own, image: async () => PNG });
     expect(inlined.markdown).not.toContain('secret-token');
     expect(inlined.markdown).toContain(`![](${PNG} "banner.png")`);
@@ -231,11 +232,12 @@ describe('readable Markdown', () => {
           content: {
             type: 'tableContent',
             rows: [
-              { cells: [cell('Command'), cell('Link')] },
+              { cells: [cell('Command'), cell('Link'), cell('Address')] },
               {
                 cells: [
                   { type: 'tableCell', content: [text('a | b', { code: true })] },
                   { type: 'tableCell', content: [{ type: 'link', href: 'https://example.com/?q=a|b', content: [text('query')] }] },
+                  cell('https://example.com/?q=a|b'),
                 ],
               },
             ],
@@ -244,9 +246,10 @@ describe('readable Markdown', () => {
       ],
       { origin: ORIGIN },
     );
-    expect(markdown).toContain('| `a \\| b` | [query](https://example.com/?q=a\\|b) |');
+    expect(markdown).toContain('| `a \\| b` | [query](https://example.com/?q=a\\|b) | https://example.com/?q=a%7Cb |');
     const rows = (markdownToBlocks(markdown)[0].content as { rows: { cells: unknown[] }[] }).rows;
-    expect(rows[1].cells).toHaveLength(2);
+    expect(rows[1].cells).toHaveLength(3);
+    expect(rows[1].cells[0]).toEqual([text('a | b', { code: true })]);
   });
 
   test('a line break in a heading or a cell becomes a space, so the block stays whole', async () => {
@@ -337,6 +340,11 @@ describe('Import reads an export back', () => {
     expect(takeInlineImages(broken)).toEqual({ markdown: broken, images: [] });
   });
 
+  test('an image whose caption has backticks is still taken', () => {
+    const taken = takeInlineImages(`![\\\`npm\\\` install](${PNG} "steps.png")`);
+    expect(taken.images.map((image) => image.file.name)).toEqual(['steps.png']);
+  });
+
   test('an image written in a code block or a code span is an example and stays as it is', () => {
     const sample = ['```md', `![x](${PNG})`, '```', '', `Write \`![y](${PNG})\` to show one.`].join('\n');
     expect(takeInlineImages(sample)).toEqual({ markdown: sample, images: [] });
@@ -352,15 +360,32 @@ describe('importing a file that carries images', () => {
   const withImage = `# Plan\n\n![](${PNG} "banner.png")\n\nEnd.\n`;
   const answer = (docId: string, revision: number) => ({ docId, changed: true, revision, baseVersion: revision * 10 });
 
+  const noSource = new Error('The source no longer exists');
+  const missing = (error: unknown) => error === noSource;
+
   test('a new page is made without its images, then written again with them under the real hash', async () => {
-    const importDocument = vi.fn().mockResolvedValueOnce(answer('d1', 1)).mockResolvedValueOnce(answer('d1', 2));
+    const importDocument = vi
+      .fn()
+      .mockRejectedValueOnce(noSource)
+      .mockResolvedValueOnce(answer('d1', 1))
+      .mockResolvedValueOnce(answer('d1', 2));
     const upload = vi.fn().mockResolvedValue('atlas://file/f1');
-    const { result, failed } = await importWithImages({ importDocument, upload }, { markdown: withImage, sourceHash: 'h' });
+    const { result, failed } = await importWithImages(
+      { importDocument, upload, missing },
+      { markdown: withImage, sourceHash: 'h' },
+    );
     expect(failed).toBeUndefined();
     expect(result).toEqual(answer('d1', 2));
-    expect(importDocument.mock.calls[0][0]).toEqual({ markdown: '# Plan\n\n\n\nEnd.\n', sourceHash: 'h:images' });
+    // First the file is offered to a page already imported from it; with versions given nothing new is made.
+    expect(importDocument.mock.calls[0][0]).toEqual({
+      markdown: '# Plan\n\n\n\nEnd.\n',
+      sourceHash: 'h',
+      expectedRevision: 0,
+      baseVersion: 0,
+    });
+    expect(importDocument.mock.calls[1][0]).toEqual({ markdown: '# Plan\n\n\n\nEnd.\n', sourceHash: 'h:images' });
     expect(upload).toHaveBeenCalledWith('d1', expect.objectContaining({ name: 'banner.png' }));
-    expect(importDocument.mock.calls[1][0]).toEqual({
+    expect(importDocument.mock.calls[2][0]).toEqual({
       markdown: '# Plan\n\n![](atlas://file/f1 "banner.png")\n\nEnd.\n',
       sourceHash: 'h',
       expectedRevision: 1,
@@ -368,11 +393,32 @@ describe('importing a file that carries images', () => {
     });
   });
 
+  test('the same file again, untouched since, is unchanged: nothing is made, uploaded or written', async () => {
+    const unchanged = { ...answer('d1', 2), changed: false };
+    const importDocument = vi.fn().mockResolvedValueOnce(unchanged);
+    const upload = vi.fn();
+    const { result } = await importWithImages({ importDocument, upload, missing }, { markdown: withImage, sourceHash: 'h' });
+    expect(result).toBe(unchanged);
+    expect(importDocument).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test('a page from this source that changed since is a conflict, and nothing is made', async () => {
+    const changed = new Error('conflict on d1');
+    const importDocument = vi.fn().mockRejectedValueOnce(changed);
+    const upload = vi.fn();
+    await expect(
+      importWithImages({ importDocument, upload, missing }, { markdown: withImage, sourceHash: 'h' }),
+    ).rejects.toBe(changed);
+    expect(importDocument).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   test('replacing a page uploads to it first and writes it once', async () => {
     const importDocument = vi.fn().mockResolvedValue(answer('d9', 5));
     const upload = vi.fn().mockResolvedValue('atlas://file/f2');
     await importWithImages(
-      { importDocument, upload },
+      { importDocument, upload, missing },
       { markdown: withImage, sourceHash: 'h' },
       { docId: 'd9', expectedRevision: 4, baseVersion: 40 },
     );
@@ -387,18 +433,21 @@ describe('importing a file that carries images', () => {
   });
 
   test('when an upload fails the new page is kept and the failure is reported', async () => {
-    const importDocument = vi.fn().mockResolvedValue(answer('d1', 1));
+    const importDocument = vi.fn().mockRejectedValueOnce(noSource).mockResolvedValue(answer('d1', 1));
     const upload = vi.fn().mockRejectedValue(new Error('offline'));
-    const { result, failed } = await importWithImages({ importDocument, upload }, { markdown: withImage, sourceHash: 'h' });
+    const { result, failed } = await importWithImages(
+      { importDocument, upload, missing },
+      { markdown: withImage, sourceHash: 'h' },
+    );
     expect(result.docId).toBe('d1');
     expect(failed).toEqual(new Error('offline'));
-    expect(importDocument).toHaveBeenCalledTimes(1);
+    expect(importDocument).toHaveBeenCalledTimes(2);
   });
 
   test('a file without images is one plain import', async () => {
     const importDocument = vi.fn().mockResolvedValue(answer('d1', 1));
     const upload = vi.fn();
-    await importWithImages({ importDocument, upload }, { markdown: '# Plan\n', sourceHash: 'h' });
+    await importWithImages({ importDocument, upload, missing }, { markdown: '# Plan\n', sourceHash: 'h' });
     expect(importDocument).toHaveBeenCalledWith({ markdown: '# Plan\n', sourceHash: 'h' });
     expect(upload).not.toHaveBeenCalled();
   });

@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { errorText } from '@/lib/errors';
 import { useAuth } from '@/auth';
-import { conflictDocId, documentUrl, parseImportedDocument, readableError } from './document';
+import { conflictDocId, documentUrl, isConflict, parseImportedDocument, readableError } from './document';
 import { uploadDocumentAttachment } from './attachments';
 import { alreadyImported, importWithImages } from './importImages';
 
@@ -87,6 +87,7 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
                 importDocument: (args) => importDocument({ ...rest, ...args }),
                 upload: async (docId, image) =>
                   `atlas://file/${(await uploadDocumentAttachment(docId, image, getAccessToken)).storageId}`,
+                missing: (error) => isConflict(error) && conflictDocId(error) === undefined,
               },
               { markdown, sourceHash },
               version && !copy ? { docId: version.doc._id, ...versionsOf(version) } : undefined,
@@ -94,9 +95,9 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
       setPending(null);
       setLatest(null);
       if (failed) {
-        toast.error(
-          `The page was imported without its images. ${readableError(failed, errorText)} Import the file again to add them.`,
-        );
+        // Importing the same file again finishes the page; a copy has a source of its own, so it cannot be.
+        const next = copy ? 'Add them to the copy by hand.' : 'Import the file again to add them.';
+        toast.error(`The page was imported without its images. ${readableError(failed, errorText)} ${next}`);
       } else toast.success(result.changed ? 'Document imported as a draft' : 'This source is already up to date');
       open(result.docId);
     } catch (error) {

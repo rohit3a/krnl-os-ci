@@ -68,7 +68,7 @@ export function takeInlineImages(markdown: string): { markdown: string; images: 
 }
 
 /** A code span on one line: a run of backticks, then the same run again. */
-const CODE_SPAN = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
+const CODE_SPAN = /(?<![`\\])(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
 
 /** The Markdown with each marker replaced by its uploaded address (`atlas://file/...`). */
 export function placeImages(markdown: string, addresses: Map<string, string>): string {
@@ -91,9 +91,11 @@ type ImportArgs = { markdown: string; sourceHash: string; expectedRevision?: num
  * before they can be uploaded:
  *
  * - Replacing a page imported before: its id is known, so the images go up first and the page is written once.
- * - A new page: it is made without its images, under a hash of its own (`<hash>:images`), the images go up, and the
- *   page is written again with them in place under the file's real hash. If the second step never happens, importing
- *   the same file again finds the page at that first hash, unchanged, and finishes the job.
+ * - Otherwise the file is first offered to a page already imported from it, without writing anything new: with
+ *   versions given, the server never makes a page, and a page made from this very file and left alone since
+ *   answers "unchanged". A page that changed since comes back as a conflict, as any import's would.
+ * - Only when no page has this source is one made: without its images, under a hash of its own (`<hash>:images`).
+ *   The images go up and the page is written again with them in place, under the file's real hash.
  *
  * `failed` says the new page was made but its images are not in it yet. Without images it is one plain import.
  */
@@ -101,6 +103,8 @@ export async function importWithImages<Id>(
   steps: {
     importDocument: (args: ImportArgs) => Promise<Imported<Id>>;
     upload: (docId: Id, file: File) => Promise<string>;
+    /** Whether an import failed because no page has this source: the answer to an import with versions. */
+    missing: (error: unknown) => boolean;
   },
   file: { markdown: string; sourceHash: string },
   existing?: { docId: Id; expectedRevision: number; baseVersion: number },
@@ -117,10 +121,16 @@ export async function importWithImages<Id>(
     const markdown = await uploadAll(existing.docId);
     return { result: await steps.importDocument({ markdown, sourceHash: file.sourceHash, ...versions }) };
   }
-  const first = await steps.importDocument({
-    markdown: withoutPendingImages(inline.markdown),
-    sourceHash: `${file.sourceHash}:images`,
-  });
+  const bare = withoutPendingImages(inline.markdown);
+  try {
+    // Revision 0 is never a page an import made, so this writes nothing: it answers "unchanged", or fails.
+    return {
+      result: await steps.importDocument({ markdown: bare, sourceHash: file.sourceHash, expectedRevision: 0, baseVersion: 0 }),
+    };
+  } catch (error) {
+    if (!steps.missing(error)) throw error;
+  }
+  const first = await steps.importDocument({ markdown: bare, sourceHash: `${file.sourceHash}:images` });
   try {
     const markdown = await uploadAll(first.docId);
     const result = await steps.importDocument({
