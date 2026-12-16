@@ -76,8 +76,9 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
         ...content,
         ...(copy ? { sourceId: `${file.sourceId}:copy:${crypto.randomUUID()}` } : {}),
       };
-      const open = (docId: Id<'docs'>) =>
-        navigate(documentUrl({ _id: docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
+      const open = (docId: Id<'docs'>) => {
+        void navigate(documentUrl({ _id: docId, workspaceId, projectId: version?.doc.projectId ?? projectId }));
+      };
       const { markdown, sourceHash, ...rest } = place;
       const { result, failed } =
         markdown === undefined
@@ -111,7 +112,7 @@ export function useImportDocument({ workspaceId, projectId, folderId }: ImportTa
             // A file with images is sent under a hash of its own first, so an unchanged file collides with itself.
             setPending(null);
             toast.success('This source is already up to date');
-            navigate(documentUrl({ _id: existingId, workspaceId, projectId: current.doc.projectId ?? projectId }));
+            void navigate(documentUrl({ _id: existingId, workspaceId, projectId: current.doc.projectId ?? projectId }));
             return;
           }
           setLatest(current);
