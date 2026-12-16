@@ -8,6 +8,9 @@ import { Wide } from './Wide';
 
 const NO_ISSUES: ReadonlyMap<string, IssueRef> = new Map();
 
+/** A link in a message or comment. */
+const LINK = 'text-foreground underline decoration-subtle-foreground underline-offset-2 hover:decoration-foreground';
+
 const MENTION = /<@([a-z0-9]{10,64})>/g;
 
 /** Markdown with @mentions and issue keys. No raw HTML, and links open in a new tab. */
@@ -47,8 +50,10 @@ export function MarkdownRich({
               const issue = issues.get(href.slice(ISSUE_LINK.length));
               return issue ? <IssueKeyLink issue={issue} workspaceId={workspaceId} /> : <span>{children}</span>;
             }
+            // Ink, as every link is (spec 2.4), so the underline is what says "link" (WCAG 1.4.1): drawn in text-3,
+            // which reads in both themes, and in ink on hover.
             return (
-              <a href={href} target="_blank" rel="noreferrer noopener" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">
+              <a href={href} target="_blank" rel="noreferrer noopener" className={LINK}>
                 {children}
               </a>
             );
