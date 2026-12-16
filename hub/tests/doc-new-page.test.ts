@@ -72,6 +72,18 @@ test('a page that opens with a table gets its paragraph above it, not text insid
   }
 });
 
+test('Enter in the title of a page the reader cannot edit changes nothing', () => {
+  const editor = editorWith([{ type: 'heading', props: { level: 2 }, content: 'Notes' }]);
+  try {
+    editor.isEditable = false;
+    const before = JSON.stringify(editor.document);
+    startBody(editor);
+    expect(JSON.stringify(editor.document)).toBe(before);
+  } finally {
+    editor.unmount();
+  }
+});
+
 test('the title field hands Enter to startBody through the editor handle', () => {
   const page = source('docs/DocPage.tsx');
   expect(page).toMatch(/if \(editorHandle\.current\) editorHandle\.current\.startBody\(\);/);
