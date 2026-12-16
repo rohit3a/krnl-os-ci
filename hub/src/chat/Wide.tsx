@@ -5,7 +5,9 @@ import { overflows } from './overflows';
  * A code block or table in a message. It scrolls sideways when its content is wider than the message, and only then
  * is it a Tab stop, so a keyboard can scroll it; a short snippet or a narrow table is not. It is a named group, not a
  * region: a feed with two code blocks would otherwise hold two landmarks of one name (QH-19). No line says it scrolls
- * (spec 6.1): the cut edge and the scroll bar do. It is measured after layout, when its content changes, when the box is resized and once the fonts have loaded.
+ * (spec 6.1): the cut edge and the scroll bar do. A table that fits is only a table: around it a group would be read
+ * out as "table, group, table". It is measured after layout, when its content changes (an edit can make a line
+ * longer without the box changing size), when the box is resized and once the fonts have loaded.
  */
 export function Wide({ kind, children }: { kind: 'code' | 'table'; children: ReactNode }) {
   const [el, setEl] = useState<HTMLElement | null>(null);
@@ -14,32 +16,29 @@ export function Wide({ kind, children }: { kind: 'code' | 'table'; children: Rea
     if (!el) return;
     let live = true;
     const check = () => live && setWide(overflows(el));
+    check();
     // The mono font can arrive after the first measure and widen a line.
     void document.fonts?.ready.then(check);
-    if (typeof ResizeObserver === 'undefined') return () => void (live = false);
-    const watch = new ResizeObserver(check);
-    watch.observe(el);
-    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    const changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver(check);
+    changes?.observe(el, { childList: true, subtree: true, characterData: true });
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check);
+    sizes?.observe(el);
+    if (el.firstElementChild) sizes?.observe(el.firstElementChild);
     return () => {
       live = false;
-      watch.disconnect();
+      changes?.disconnect();
+      sizes?.disconnect();
     };
   }, [el]);
-  // An edit can make a line longer without the box changing size: measure again when the content changes.
-  useLayoutEffect(() => {
-    if (!el) return;
-    const check = () => setWide(overflows(el));
-    check();
-  }, [el, children]);
-  const scroll = { tabIndex: wide ? 0 : undefined, role: 'group', 'aria-label': kind === 'code' ? 'Code block' : 'Table' };
+  const scroll = { tabIndex: wide ? 0 : undefined };
   if (kind === 'code')
     return (
-      <pre ref={setEl} {...scroll}>
+      <pre ref={setEl} {...scroll} role="group" aria-label="Code block">
         {children}
       </pre>
     );
   return (
-    <div ref={setEl} className="scroll-box" {...scroll}>
+    <div ref={setEl} className="scroll-box" {...scroll} {...(wide ? { role: 'group', 'aria-label': 'Table' } : {})}>
       <table>{children}</table>
     </div>
   );
