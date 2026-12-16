@@ -33,6 +33,7 @@ import {
   MOVED_AWAY,
   NOT_RESTORED,
   OPEN_ELSEWHERE,
+  PERHAPS_MADE,
   TOO_LONG_TO_KEEP,
   discardDraft,
   draftPrefix,
@@ -42,8 +43,10 @@ import {
   markSending,
   movedAway,
   newDraftId,
+  putBack,
   removeDraft,
   saveDraft,
+  stillSending,
   takeDraft,
 } from './newIssueDraft';
 
@@ -89,7 +92,10 @@ export function NewIssueDialog({
   /** The newest draft that may be offered here, read without writing, so it can be drawn with the dialog. */
   const firstOffer = (own: string): Band | null => {
     if (!prefix) return null;
-    const found = listDrafts(prefix, { skip: new Set([own]), prune: false }).find((k) => offerable(k.draft));
+    // One being sent is offered only once the locks say no tab is sending it (below).
+    const found = listDrafts(prefix, { skip: new Set([own]), prune: false }).find(
+      (k) => offerable(k.draft) && !k.draft.sending,
+    );
     return found ? { kind: 'offer', found } : null;
   };
   // Where the issue goes: where the dialog was opened, or the project of a draft restored here.
@@ -115,7 +121,8 @@ export function NewIssueDialog({
   // A label being typed. It goes with the issue too, so one typed and not yet added is not lost.
   const [label, setLabel] = useState('');
   const [more, setMore] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // The opening whose issue is being sent. A dialog closed and opened afresh meanwhile is not busy: it keeps its own.
+  const [sending, setSending] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ open: boolean; n: number } | null>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
 
@@ -150,6 +157,7 @@ export function NewIssueDialog({
 
   // Each opening starts from the defaults, with any draft to offer already in its band. Set during render, so the
   // first frame shows both and nothing moves down when the offer is found.
+  const busy = sending === draftId;
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -329,10 +337,12 @@ export function NewIssueDialog({
         : { kind: 'undo', found: { ...found, draft: gone } },
     );
   };
+  // Put back only where nothing was written since (a tab without Web Locks still writing it): never over newer typing.
   const undo = (found: KeptDraft) => {
     if (!prefix) return;
-    saveDraft(prefix, found.id, found.draft);
-    setBand({ kind: 'offer', found });
+    setBand(
+      putBack(prefix, found.id, found.draft) ? { kind: 'offer', found } : { kind: 'note', text: OPEN_ELSEWHERE },
+    );
   };
 
   const titleOver = title.trim().length - TITLE_MAX;
@@ -357,12 +367,13 @@ export function NewIssueDialog({
       letGo();
       return;
     }
-    setBusy(true);
-    const withTyped = withLabel(labels, label) ?? labels;
-    // While it is sent the entry is no draft, so a close, a reopen or another tab cannot restore it and make it again.
     const sent = draftId;
-    const copy = touched ? formDraft() : null;
-    if (prefix) markSending(prefix, sent);
+    setSending(sent);
+    const withTyped = withLabel(labels, label) ?? labels;
+    // While it is sent the entry is marked and held, so a close, a reopen or another tab cannot restore it and make it
+    // again; a tab that goes away mid-send leaves it offered with a note (newIssueDraft.ts).
+    const copy = formDraft();
+    const done = prefix ? markSending(prefix, sent, copy) : () => {};
     try {
       const r = await createIssue({
         projectId: project,
@@ -381,23 +392,27 @@ export function NewIssueDialog({
       // stays put away. A dialog closed meanwhile, or opened afresh, is left as it is.
       if (prefix) removeDraft(prefix, sent);
       if (showing.current !== sent) return;
-      setTouched(false);
       setUnkept(false);
       if (more) {
-        setTitle('');
-        setDescription('');
+        // Only what was sent is cleared: anything typed while it was sent stays, and is kept as the next draft. A form
+        // left empty keeps nothing (an empty draft is not stored).
+        setTitle((t) => (t === copy.title ? '' : t));
+        setDescription((d) => (d === copy.description ? '' : d));
         setLabels(withTyped);
         setLabel('');
-      } else onOpenChange(false);
-    } catch (e) {
-      // Not made: the draft is written back as it was sent, whether the dialog is still open or not.
-      if (prefix) {
-        if (copy) saveDraft(prefix, sent, copy);
-        else removeDraft(prefix, sent);
+      } else {
+        setTouched(false);
+        onOpenChange(false);
       }
+    } catch (e) {
+      // Not made: the draft is kept as it was sent, whether the dialog is still open or not, unless it was taken or
+      // forgotten meanwhile (restored next door, or signed out). A dialog opened afresh looks for it again.
+      if (prefix && stillSending(prefix, sent)) saveDraft(prefix, sent, copy);
+      setScan((n) => n + 1);
       toast.error(errorText(e));
     } finally {
-      setBusy(false);
+      done();
+      setSending((s) => (s === sent ? null : s));
     }
   };
 
@@ -444,7 +459,8 @@ export function NewIssueDialog({
                 {shownBand.kind === 'offer' ? (
                   <>
                     <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      Unsaved issue{elsewhere(shownBand.found) ? ` in ${elsewhere(shownBand.found)}` : ''}:{' '}
+                      Unsaved issue{elsewhere(shownBand.found) ? ` in ${elsewhere(shownBand.found)}` : ''}
+                      {shownBand.found.draft.sending ? `, ${PERHAPS_MADE}` : ''}:{' '}
                       <span className="text-foreground">{shownBand.found.draft.title.trim() || 'No title'}</span>
                     </span>
                     <Button type="button" size="xs" variant="ghost" onClick={() => void restore(shownBand.found)}>

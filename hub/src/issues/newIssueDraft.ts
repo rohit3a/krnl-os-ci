@@ -12,11 +12,13 @@
    the same draft cannot both restore it, since the second finds it moved. Without Web Locks (plain http on a
    self-hosted server, an old WebKit) a dialog cannot tell a draft still open next door from one left behind, so it
    may offer it; restoring still moves it, and the dialog it came from hears of the move (a `storage` event) and lets
-   it go rather than keep a second copy. A dialog also reads its own entry before each write, so it never writes over
-   the mark when it has not heard yet.
+   it go rather than keep a second copy. A dialog also reads its own entry before each write, so it rarely writes over
+   the mark before it hears of it: only when the two tabs act within the same moment.
 
-   While Create is sending, the entry holds SENDING, which is no draft, so closing the dialog mid-send frees nothing to
-   restore: the issue is never made twice from one draft. If the create fails, the draft is written back. */
+   While Create is sending, the entry is marked `sending` and its lock is held until the create ends, whether the dialog
+   stays open or not, so no other dialog offers or restores it. If the create fails, the draft is kept as it was. A
+   sending entry nobody holds was left by a tab that went away mid-send: it is offered with a note that the issue may
+   have been made already, rather than lost. */
 import { homeScopedKey } from '@/homes/scope';
 import { DESCRIPTION_MAX } from './limits';
 
@@ -35,6 +37,8 @@ export type IssueDraft = {
   label: string;
   /** Set when it was started as a sub-issue. */
   parent: { _id: string; key: string } | null;
+  /** Set while its issue is being made, and left set if the tab went away before the answer came. */
+  sending?: true;
 };
 
 export type KeptDraft = { id: string; draft: IssueDraft };
@@ -57,13 +61,12 @@ export const DRAFT_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 export const DRAFTS_KEPT = 10;
 /** What a moved draft's entry holds until it is cleared away: the dialog it was open in reads it as "let it go". */
 export const MOVED = '{"moved":true}';
-/** What a draft's entry holds while its issue is being made: not a draft, so it is offered and restored nowhere. */
-export const SENDING = '{"sending":true}';
 
 /** What the dialog says when a draft is in another tab already, was taken from it by another, or cannot be kept. */
 export const OPEN_ELSEWHERE = 'This draft is open in another tab';
 export const MOVED_AWAY = 'This draft moved to another tab';
 export const NOT_RESTORED = 'This draft could not be restored';
+export const PERHAPS_MADE = 'may already be created';
 export const TOO_LONG_TO_KEEP = 'This draft is too long to keep on this device';
 
 /** What every draft key for this person in this workspace, in this home, starts with. */
@@ -95,7 +98,7 @@ export function browserLocks(): Locks | null {
 
 /** Both are cut to the description's limit, past which an issue keeps nothing, so a longer copy only fills the storage.
  *  A title is kept past its own 300, so the dialog can still say how far over it is. */
-const fitted = (d: IssueDraft): IssueDraft => ({
+const fitted = ({ sending: _sending, ...d }: IssueDraft): IssueDraft => ({
   ...d,
   title: d.title.slice(0, DESCRIPTION_MAX),
   description: d.description.slice(0, DESCRIPTION_MAX),
@@ -133,14 +136,36 @@ export function movedAway(prefix: string, id: string, storage = store()) {
   }
 }
 
-/** Marks an entry as being made into an issue (SENDING), so no dialog offers or restores it meanwhile. */
-export function markSending(prefix: string, id: string, storage = store()) {
+/** The entries this tab is making into issues now. Without Web Locks nothing else tells this tab's next dialog. */
+const sendingHere = new Set<string>();
+
+/** Whether the entry is still marked as being sent: nothing has moved, discarded or forgotten it meanwhile. */
+export function stillSending(prefix: string, id: string, storage = store()) {
   try {
-    storage?.setItem(prefix + id, SENDING);
+    return parseDraft(storage?.getItem(prefix + id) ?? null)?.sending === true;
   } catch {
-    // Storage full: the entry goes instead, which frees nothing to restore either.
+    return false;
+  }
+}
+
+/**
+ * Marks an entry as being made into an issue, with the draft still in it, and holds its lock until the returned
+ * function is called when the create ends. Meanwhile no dialog offers or restores it; if this tab goes away first, the
+ * draft is offered again with a note that it may have been made.
+ */
+export function markSending(prefix: string, id: string, draft: IssueDraft, locks = browserLocks(), storage = store()) {
+  sendingHere.add(prefix + id);
+  const release = holdDraft(prefix, id, locks);
+  try {
+    storage?.setItem(prefix + id, JSON.stringify({ ...fitted(draft), sending: true }));
+  } catch {
+    // Storage full: the older copy goes, as a refused save does, so nothing stale is offered.
     removeDraft(prefix, id, storage);
   }
+  return () => {
+    sendingHere.delete(prefix + id);
+    release();
+  };
 }
 
 const text = (x: unknown) => (typeof x === 'string' ? x : '');
@@ -154,6 +179,7 @@ export function parseDraft(raw: string | null): IssueDraft | null {
     return {
       savedAt: d.savedAt,
       projectId: d.projectId,
+      ...((d as { sending?: unknown }).sending === true ? { sending: true as const } : {}),
       title: text(d.title),
       description: text(d.description),
       status: text(d.status) || 'todo',
@@ -202,7 +228,7 @@ export function listDrafts(
       const id = key.slice(prefix.length);
       const draft = parseDraft(storage.getItem(key));
       if (draft && !isBlank(draft) && now - draft.savedAt <= DRAFT_MAX_AGE)
-        found.push({ id, draft, skipped: skip.has(id) });
+        found.push({ id, draft, skipped: skip.has(id) || sendingHere.has(key) });
       else if (prune && !skip.has(id)) storage.removeItem(key);
     }
     found.sort((a, b) => b.draft.savedAt - a.draft.savedAt);
@@ -250,13 +276,17 @@ export function holdDraft(prefix: string, id: string, locks: Locks | null = brow
 async function claim<T>(name: string, locks: Locks | null, work: () => T, refused: T): Promise<T> {
   if (!locks) return work();
   let ran = false;
+  let done: { result: T } | null = null;
   try {
     return await locks.request(name, { mode: 'exclusive', ifAvailable: true }, (lock) => {
       if (!lock) return refused;
       ran = true;
-      return work();
+      done = { result: work() };
+      return done.result;
     });
   } catch (e) {
+    // The work was done and only letting go of the lock failed: what it did stands.
+    if (done) return (done as { result: T }).result;
     if (ran) throw e;
     return work();
   }
@@ -311,6 +341,17 @@ export async function discardDraft(
     return found;
   };
   return claim(lockName(prefix + id), locks, drop, 'elsewhere' as const);
+}
+
+/** Puts back a discarded draft, as Undo does, unless something has been written at its key since: then it is not
+ *  overwritten, and false is given. */
+export function putBack(prefix: string, id: string, draft: IssueDraft, storage = store()) {
+  try {
+    if (storage?.getItem(prefix + id) !== null) return false;
+  } catch {
+    return false;
+  }
+  return saveDraft(prefix, id, draft, storage);
 }
 
 /** Every issue draft kept in this browser, for every home, workspace and person: what signing out forgets. */

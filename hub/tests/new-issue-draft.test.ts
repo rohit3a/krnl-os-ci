@@ -19,10 +19,11 @@ import {
   MOVED_AWAY,
   NOT_RESTORED,
   OPEN_ELSEWHERE,
-  SENDING,
+  PERHAPS_MADE,
   TOO_LONG_TO_KEEP,
   discardDraft,
   draftPrefix,
+  markSending,
   forgetIssueDrafts,
   heldDrafts,
   holdDraft,
@@ -250,6 +251,24 @@ function fullStorage() {
       return real.length;
     },
   } as unknown as Storage;
+}
+
+/** Whether the entry at `key` is marked as being sent, with its draft still in it. */
+const sendingAt = (key: string) => {
+  const v = JSON.parse(localStorage.getItem(key) ?? 'null') as { sending?: boolean; title?: string } | null;
+  return v?.sending === true ? v.title : undefined;
+};
+
+/** Swaps this window's storage for `with` while `run` runs. */
+async function withStorage(storage: Storage, run: () => Promise<void>) {
+  const real = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
+  try {
+    await run();
+  } finally {
+    if (real) Object.defineProperty(window, 'localStorage', real);
+    else delete (window as { localStorage?: Storage }).localStorage;
+  }
 }
 
 /** Presses a button, and waits for what it set going (Restore takes a lock first). */
@@ -723,8 +742,8 @@ describe('in the dialog', () => {
     const mine = kept()[0];
     await createIt();
     expect(backend.create).toHaveBeenCalledTimes(1);
-    // While it is sent the entry is no draft: closing and opening again, here or next door, offers nothing to restore.
-    expect(localStorage.getItem(mine)).toBe(SENDING);
+    // While it is sent the entry is marked and held: closing and opening again, here or next door, offers nothing.
+    expect(sendingAt(mine)).toBe('Made only once');
     await show({ open: false, onOpenChange });
     await show({ onOpenChange });
     expect(offer()).toBeNull();
@@ -732,7 +751,13 @@ describe('in the dialog', () => {
     await b.show();
     expect(offers()).toHaveLength(0);
     await b.close();
+    // The dialog opened afresh is not busy with the one being sent: what is typed in it is kept at once.
+    expect(createButton()?.disabled).toBe(true);
     await type(titleField(), 'The next one');
+    expect(createButton()?.disabled).toBe(false);
+    expect(kept().filter((k) => k !== mine).map((k) => localStorage.getItem(k))).toEqual([
+      expect.stringContaining('The next one'),
+    ]);
     // It is made: its entry goes, and the dialog opened since, with its own draft, stays open.
     await act(async () => made({ id: 'i1', key: 'LAU-1' }));
     expect(localStorage.getItem(mine)).toBeNull();
@@ -751,8 +776,49 @@ describe('in the dialog', () => {
     await show({ open: false });
     await act(async () => refuse(new Error('Offline')));
     expect(localStorage.getItem(mine)).toContain('Not made yet');
+    expect(sendingAt(mine)).toBeUndefined();
     await show();
     expect(offer()?.textContent).toContain('Not made yet');
+    expect(offer()?.textContent).not.toContain(PERHAPS_MADE);
+  });
+
+  test('refused after signing out, the draft is not written back', async () => {
+    let refuse: (e: Error) => void = () => {};
+    backend.create.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)));
+    await show();
+    await type(titleField(), 'Typed before signing out');
+    await createIt();
+    await show({ open: false });
+    forgetIssueDrafts();
+    await act(async () => refuse(new Error('Signed out')));
+    expect(kept()).toHaveLength(0);
+  });
+
+  test('a tab that went away while Create was sending leaves the draft offered, with a note it may be made', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    localStorage.setItem(`${prefix}x`, JSON.stringify({ ...draft({ title: 'Sent as the tab closed' }), sending: true }));
+    await show();
+    expect(offer()?.textContent).toContain(`Unsaved issue, ${PERHAPS_MADE}: Sent as the tab closed`);
+    await press('Restore');
+    expect(titleField().value).toBe('Sent as the tab closed');
+    expect(kept().every((k) => sendingAt(k) === undefined)).toBe(true);
+  });
+
+  test('with Create more on, what is typed while the last one is sent stays', async () => {
+    let made: (issue: { id: string; key: string }) => void = () => {};
+    backend.create.mockImplementationOnce(() => new Promise((resolve) => (made = resolve)));
+    await show();
+    const more = document.querySelector<HTMLElement>('[data-slot=switch]')!;
+    const toggle = more.closest('label')?.querySelector<HTMLInputElement>('input[type=checkbox]') ?? more;
+    await act(async () => toggle.click());
+    await type(titleField(), 'First of two');
+    await createIt();
+    await type(titleField(), 'Second, typed while the first was sent');
+    await act(async () => made({ id: 'i1', key: 'LAU-1' }));
+    expect(titleField().value).toBe('Second, typed while the first was sent');
+    expect(kept().map((k) => localStorage.getItem(k))).toEqual([
+      expect.stringContaining('Second, typed while the first was sent'),
+    ]);
   });
 
   test('Discard follows Restore: not while another tab has the draft open, and not once it has moved', async () => {
@@ -779,6 +845,18 @@ describe('in the dialog', () => {
     expect(offer()?.textContent).toBe(OPEN_ELSEWHERE);
     expect(button('Undo')).toBeUndefined();
     expect(localStorage.getItem(`${prefix}y`)).toBe(MOVED);
+  });
+
+  test('Undo does not write over what was written at the draft since', async () => {
+    const prefix = draftPrefix('local', 'w1', 'm1');
+    saveDraft(prefix, 'x', draft({ title: 'Discarded here' }));
+    await show();
+    await press('Discard');
+    // A tab without Web Locks, still writing it, saves it again.
+    saveDraft(prefix, 'x', draft({ title: 'Newer typing next door' }));
+    await press('Undo');
+    expect(offer()?.textContent).toBe(OPEN_ELSEWHERE);
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Newer typing next door');
   });
 
   test('Undo puts back the draft as Discard found it', async () => {
@@ -823,20 +901,24 @@ describe('in the dialog', () => {
     const prefix = draftPrefix('local', 'w1', 'm1');
     saveDraft(prefix, 'x', draft({ title: 'Cannot come back' }));
     await show();
-    // The lock is granted, and the move then fails reading the storage.
-    Object.defineProperty(navigator, 'locks', {
-      value: {
-        ...tab.locks,
-        request: async (_: string, __: unknown, hold: (lock: unknown) => unknown) => {
-          await hold({ name: 'x' });
-          throw new Error('Storage went away');
-        },
+    // The lock is granted, and reading the draft again then fails.
+    const real = localStorage;
+    const failing = {
+      getItem: (k: string) => {
+        if (k === `${prefix}x`) throw new DOMException('Gone', 'SecurityError');
+        return real.getItem(k);
       },
-      configurable: true,
-    });
-    await press('Restore');
+      setItem: (k: string, v: string) => real.setItem(k, v),
+      removeItem: (k: string) => real.removeItem(k),
+      key: (i: number) => real.key(i),
+      get length() {
+        return real.length;
+      },
+    } as unknown as Storage;
+    await withStorage(failing, () => press('Restore'));
     expect(offer()?.textContent).toBe(NOT_RESTORED);
     expect(titleField().value).toBe('');
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Cannot come back');
   });
 
   test('the footer stays at the foot of a dialog too short for the form', async () => {
@@ -957,19 +1039,44 @@ describe('the store', () => {
   });
 
   test('a move that fails inside the lock runs once and says so; it is not run again without the lock', async () => {
+    const { locks } = fakeLocks();
     saveDraft(prefix, 'x', draft({ title: 'Once only' }));
-    let runs = 0;
+    let reads = 0;
+    const failing = {
+      getItem: (k: string) => {
+        if (k === `${prefix}x`) {
+          reads++;
+          throw new DOMException('Gone', 'SecurityError');
+        }
+        return localStorage.getItem(k);
+      },
+      setItem: (k: string, v: string) => localStorage.setItem(k, v),
+      removeItem: (k: string) => localStorage.removeItem(k),
+      key: (i: number) => localStorage.key(i),
+      get length() {
+        return localStorage.length;
+      },
+    } as unknown as Storage;
+    await expect(takeDraft(prefix, 'x', 'mine', (d) => d, locks, failing)).rejects.toThrow('Gone');
+    expect(reads).toBe(1);
+    expect(localStorage.getItem(`${prefix}x`)).toContain('Once only');
+    expect(localStorage.getItem(`${prefix}mine`)).toBeNull();
+  });
+
+  test('a move done under the lock stands even if letting go of the lock fails', async () => {
+    saveDraft(prefix, 'x', draft({ title: 'Moved all the same' }));
     const locks: Locks = {
       request: async (_name, _options, hold) => {
         await hold({ name: 'x' });
-        runs++;
-        throw new Error('Gone');
+        throw new Error('Could not let go');
       },
       query: async () => ({ held: [] }),
     };
-    await expect(takeDraft(prefix, 'x', 'mine', (d) => d, locks)).rejects.toThrow('Gone');
-    expect(runs).toBe(1);
+    expect(await takeDraft(prefix, 'x', 'mine', (d) => d, locks)).toMatchObject({
+      draft: { title: 'Moved all the same' },
+    });
     expect(localStorage.getItem(`${prefix}x`)).toBe(MOVED);
+    expect(localStorage.getItem(`${prefix}mine`)).toContain('Moved all the same');
     // A lock that cannot be asked for at all is as no Web Locks: the move runs once, unlocked.
     saveDraft(prefix, 'y', draft({ title: 'No lock to ask for' }));
     const broken: Locks = {
@@ -981,6 +1088,26 @@ describe('the store', () => {
     expect(await takeDraft(prefix, 'y', 'b', (d) => d, broken)).toMatchObject({
       draft: { title: 'No lock to ask for' },
     });
+  });
+
+  test('an entry being sent is held until the create ends, and offered nowhere meanwhile', async () => {
+    const { locks, held } = fakeLocks();
+    const done = markSending(prefix, 's', draft({ title: 'On its way' }), locks);
+    await Promise.resolve();
+    expect(held.has(lockName(`${prefix}s`))).toBe(true);
+    expect(sendingAt(`${prefix}s`)).toBe('On its way');
+    // Not offered in this tab even without Web Locks, and kept, not pruned as junk.
+    expect(listDrafts(prefix)).toEqual([]);
+    expect(localStorage.getItem(`${prefix}s`)).not.toBeNull();
+    expect(await takeDraft(prefix, 's', 'mine', (d) => d, locks)).toBe('elsewhere');
+    done();
+    await vi.waitFor(() => expect(held.has(lockName(`${prefix}s`))).toBe(false));
+    // Let go of with its note: offered again, as may be made.
+    expect(listDrafts(prefix).map((d) => d.draft.sending)).toEqual([true]);
+    // Restoring it keeps no mark on the copy.
+    const taken = await takeDraft(prefix, 's', 'mine', (d) => d, locks);
+    expect(taken).toMatchObject({ draft: { title: 'On its way' } });
+    expect(sendingAt(`${prefix}mine`)).toBeUndefined();
   });
 
   test('discarding removes a draft once: not while another dialog holds it, and not after it moved', async () => {
