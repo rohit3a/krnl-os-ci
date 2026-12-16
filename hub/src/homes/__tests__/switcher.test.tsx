@@ -13,8 +13,9 @@ import { CLOUD_DASHBOARD } from '../cloud';
 import { createHomeEnv, type HomeEnv } from '../connection';
 import { HISTORY_HOME, HomesContext, switchHome } from '../context';
 import { HomesRoot } from '../HomesRoot';
+import { BACK_TO_LOCAL, homeLabel } from '../HomeBadge';
 import { HomeSwitcher } from '../HomeSwitcher';
-import { createHomeRegistry, HOMES_KEY, type HomeRegistry } from '../registry';
+import { createHomeRegistry, HOMES_KEY, LOCAL_HOME, type HomeRegistry } from '../registry';
 import { homeScopedKey } from '../scope';
 import type { HomeVault } from '../vault';
 import { rememberDesktopPlace } from '@/lib/desktopNavigation';
@@ -164,22 +165,30 @@ describe('the sidebar switcher', () => {
       authMode: 'token',
     });
     registry.add({ name: 'KRNL Cloud', hostType: 'cloud', endpointUrl: 'https://me.krnlcloud.app', authMode: 'token' });
+    registry.add({ name: 'Berlin', hostType: 'vps', endpointUrl: 'https://berlin.example.com', authMode: 'token' });
     const client = { close: async () => {} } as unknown as ConvexReactClient;
     render(<Switcher client={client} />);
     await settle();
     const trigger = document.querySelector('[data-testid="home-switcher"]')!;
-    expect(trigger.getAttribute('aria-label')).toBe('Home: Local. Switch home');
-    expect(trigger.querySelector('[data-host="local"]')?.textContent).toBe('Local');
+    // This machine's own home goes by "This Mac" or "This computer", which says where it runs: no "Local" badge.
+    expect(trigger.getAttribute('aria-label')).toBe(`Home: ${homeLabel(LOCAL_HOME)}. Switch home`);
+    expect(trigger.textContent).toContain(homeLabel(LOCAL_HOME));
+    expect(trigger.textContent).not.toMatch(/local/i);
+    expect(trigger.querySelector('[data-host]')).toBeNull();
     expect(trigger.querySelector('[data-status="online"]')).toBeTruthy();
 
     await click(trigger);
     const items = [...document.querySelectorAll<HTMLElement>('[data-home]')];
-    expect(items.map((i) => i.querySelector('[data-host]')?.textContent)).toEqual(['Local', 'VPS', 'Cloud']);
     expect(items.map((i) => i.textContent)).toEqual([
-      expect.stringContaining('Local'),
+      expect.stringMatching(/^(Connected)?This (Mac|computer)$/),
       expect.stringContaining('Work VPS'),
       expect.stringContaining('KRNL Cloud'),
+      expect.stringContaining('Berlin'),
     ]);
+    // A badge only where the name does not already say where the home runs.
+    expect(items.map((i) => i.querySelector('[data-host]')?.textContent ?? null)).toEqual([null, null, null, 'VPS']);
+    // A quiet tag in sentence case and the sans face: no uppercase label, no mono (spec 2.8).
+    expect(items[3].querySelector('[data-host]')?.className).not.toMatch(/uppercase|font-mono/);
     // Remote homes were asked whether they answer, by the native side.
     expect(probes().map((p) => p.endpoint)).toEqual(
       expect.arrayContaining(['https://vps.example.com', 'https://me.krnlcloud.app']),
@@ -231,7 +240,7 @@ describe('Add remote home', () => {
     render(<Switcher client={{} as ConvexReactClient} />);
     await click(document.querySelector('[data-testid="home-switcher"]'));
     await click(byText(/Add a remote home/, '[role="menuitem"]'));
-    expect(byText('Add remote home', 'h2')).toBeTruthy();
+    expect(byText('Add a remote home', 'h2')).toBeTruthy();
   }
 
   test('refuses plain http, tests the connection, and keeps the token in the keychain only', async () => {
@@ -426,7 +435,9 @@ describe('Manage homes', () => {
     await click(document.querySelector('[data-testid="home-switcher"]'));
     await click(byText(/Manage homes/, '[role="menuitem"]'));
     const local = document.querySelector('li[data-home="local"]')!;
-    expect(local.textContent).toContain('This device');
+    // This computer's home goes by one name: no "This device" or "Local" beside "This Mac".
+    expect(local.textContent).toContain(homeLabel(LOCAL_HOME));
+    expect(local.textContent).not.toMatch(/This device|Local/);
     expect([...local.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Remove');
 
     const row = () => document.querySelector(`li[data-home="${vps.id}"]`)!;
@@ -436,6 +447,11 @@ describe('Manage homes', () => {
     expect(registry.get(vps.id)?.name).toBe('ROG');
 
     await click([...row().querySelectorAll('button')].find((b) => b.textContent === 'Remove'));
+    // An invite works once, so the confirm promises nothing about adding it back, in one sentence.
+    const said = [...document.querySelectorAll('[data-slot$="description"]')].map((d) => d.textContent ?? '').join(' ');
+    expect(said).toMatch(/Only this (Mac|computer) forgets how to reach it; the server and its workspaces stay\./);
+    expect(said).not.toContain('this device');
+    expect(said).not.toContain('add it again');
     await click([...document.querySelectorAll('button')].filter((b) => b.textContent === 'Remove').slice(-1)[0]);
     await settle();
     expect(forgotten).toEqual([vps.authRef]);
@@ -552,7 +568,7 @@ describe('HomesRoot', () => {
       'The workspace list could not be read.',
     );
     expect(document.querySelector('[data-testid="home-switcher"]')).toBeTruthy();
-    await click(byText('Back to Local', 'button'));
+    await click(byText(BACK_TO_LOCAL, 'button'));
     expect(registry.active().id).toBe('local');
   });
 
@@ -717,7 +733,9 @@ describe("a local workspace's Sharing tab", () => {
     await settle();
     const card = document.querySelector<HTMLElement>('[data-slot="sharing-card"]')!;
     expect(card.querySelector('h2')?.textContent).toMatch(/^Just you, on this (Mac|computer)$/);
-    expect(card.textContent).toContain('nothing in it moves over');
+    expect(card.textContent).toContain('Nothing in this one moves to KRNL Cloud.');
+    // General can move this home to a server, so Sharing never says it stays; nor does it point there (spec 4.2).
+    expect(card.textContent).not.toMatch(/stays here|never move|move this|your own server/);
     expect(card.textContent).not.toMatch(/Invite|Members|Sign out|room/);
     await click(byText('Set up KRNL Cloud', 'button'));
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -726,7 +744,7 @@ describe("a local workspace's Sharing tab", () => {
     expect(document.getElementById('home-host')?.textContent).toContain('KRNL Cloud');
   });
 
-  test('while KRNL Cloud does not answer, the dialog it opens is for a server only', async () => {
+  test('KRNL Cloud is asked only once Set up KRNL Cloud is chosen; while it does not answer, a server can be added', async () => {
     native.health.set(CLOUD_DASHBOARD, { ok: false, kind: 'unreachable', message: 'Could not reach the server.' });
     const client = { close: async () => {} } as unknown as ConvexReactClient;
     render(
@@ -735,16 +753,38 @@ describe("a local workspace's Sharing tab", () => {
       </HomesContext.Provider>,
     );
     await settle();
+    const cloudChecks = () =>
+      native.calls.filter((c) => c.command === 'remote_home_probe' && c.args.endpoint === CLOUD_DASHBOARD);
+    expect(cloudChecks()).toHaveLength(0);
     await click(byText('Set up KRNL Cloud', 'button'));
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(document.getElementById('home-host')).toBeNull();
-    expect(dialog.textContent).not.toMatch(/KRNL Cloud/);
+    expect(cloudChecks()).toHaveLength(1);
+    expect(document.querySelector('[data-testid="cloud-closed"]')).toBeTruthy();
+    expect(byText('Sign in to KRNL Cloud', 'button')).toBeUndefined();
+    // No address form while KRNL Cloud is chosen: a server added there would be labelled KRNL Cloud.
+    expect(document.getElementById('home-url')).toBeNull();
+    expect(byText('Add home', 'button')).toBeUndefined();
+    await click(document.getElementById('home-host'));
+    await click(byText('VPS (self-hosted)', '[role="option"]'));
+    expect(document.querySelector('[data-testid="cloud-closed"]')).toBeNull();
     await type(document.getElementById('home-name'), 'Office');
     await type(document.getElementById('home-url'), 'https://office.example.com');
     await type(document.getElementById('home-token'), TOKEN);
     await click(byText('Add home', 'button'));
     await settle();
     expect(registry.list()[1]).toMatchObject({ name: 'Office', hostType: 'vps', authMode: 'token' });
+  });
+
+  test('an app that cannot sign in to KRNL Cloud does not offer to set it up', async () => {
+    native.cloudCommands = false;
+    const client = { close: async () => {} } as unknown as ConvexReactClient;
+    render(
+      <HomesContext.Provider value={{ registry, env, home: registry.active(), client }}>
+        <Sharing />
+      </HomesContext.Provider>,
+    );
+    await settle();
+    expect(document.querySelector('[data-slot="sharing-card"]')).toBeTruthy();
+    expect(byText('Set up KRNL Cloud', 'button')).toBeUndefined();
   });
 
   test('outside the desktop window there is no home to add, so no button', async () => {

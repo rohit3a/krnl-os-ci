@@ -7,9 +7,10 @@
  * `burnTrackerSampleData(today)` builds matching databases with six months of expenses dated relative
  * to `today`, so previews and tests always have a current month.
  *
- * This is `burn-tracker@v3` (krnl-serve's ui_templates/burn_tracker_v3.json; `burn-tracker@v1`, the first
+ * Its widget is `burn-tracker@v3`'s (krnl-serve's ui_templates/burn_tracker_v3.json; `burn-tracker@v1`, the first
  * two-database layout, and v2, whose gauge showed a breach in the brand orange, stay as shipped, and v3 over
- * a v1 or v2 install upgrades it in place, keeping every id).
+ * a v1 or v2 install upgrades it in place, keeping every id). The page differs from v3's in two ways v3 has not
+ * caught up with: it binds no cash in the bank, and its description quotes no cap.
  * The three databases carry the columns packages/connectors writes and reads (runtime/sinks.ts): every row
  * a connector makes is keyed by `Sync key`, and `Decision`, `Owner` and `Hard cap` are people's alone. Their
  * names are the ones `resolveBindings()` binds by: Expenses, Fixed Subscriptions and Metered Infra.
@@ -63,8 +64,8 @@ export const BURN_PROPS = {
   lastSynced: 'm_last_synced',
 } as const;
 
+/** A starting cap the person changes; the description calls it one they set. */
 const HARD_CAP = 300_000;
-const CASH_IN_BANK = 4_200_000;
 
 // ---------------------------------------------------------------------------------------------------------
 // The widget
@@ -227,7 +228,7 @@ export const burnTrackerTemplateV1: UiPageSpecV1 = {
   specVersion: 1,
   id: 'page_burn_tracker',
   title: 'Burn tracker',
-  description: 'Monthly spend against a hard cap of ₹3,00,000, where it goes, and what renews next.',
+  description: 'Monthly spend against a hard cap you set, where it goes, and what renews next.',
   templateKey: 'burn_tracker',
   locale: 'en-IN',
   embeddable: { allowed: true, blockIds: ['kpi_month_spend', 'widget_runway', 'chart_by_category', 'calendar_renewals'] },
@@ -298,7 +299,8 @@ export const burnTrackerTemplateV1: UiPageSpecV1 = {
             bindings: {
               monthSpend: { kind: 'aggregate', databaseId: BURN_DB.expenses, propertyId: P.amount, aggregation: 'sum', format: 'currency_inr', filter: thisMonth },
               hardCap: { kind: 'value', value: HARD_CAP },
-              cashInBank: { kind: 'value', value: CASH_IN_BANK },
+              // Nobody's cash is known when the page is made, so none is bound and the gauge says Not set.
+              cashInBank: { kind: 'value', value: null },
               expenses: {
                 kind: 'rows',
                 databaseId: BURN_DB.expenses,

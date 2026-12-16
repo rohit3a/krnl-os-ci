@@ -92,11 +92,32 @@ describe('the burn tracker page, both tiers', () => {
     expect(frame.hasAttribute('srcdoc')).toBe(false);
     expect(host.innerHTML).not.toContain('Spend this month against the hard cap');
     expect(frame.style.height).toBe('300px');
+    // The block's header names the widget for a person: no slug, no version.
+    expect(text('[data-block-id="widget_runway"]')).not.toContain('burn-runway-gauge');
+    expect(text('[data-block-id="widget_runway"]')).not.toContain('1.0.0');
 
     // The action button has no host handler here, so it cannot run.
     // A Hint says why, so the button keeps its pointer events and is disabled through aria-disabled.
     const action = q<HTMLButtonElement>('[data-block-id="action_log_expense"] button');
     expect(action?.disabled || action?.getAttribute('aria-disabled') === 'true').toBe(true);
+  });
+
+  test('a data table runs its rows to the card edges and keeps its title 16 px in, as the other cards do', async () => {
+    const data = createStaticDataSource(burnTrackerSampleData(TODAY));
+    await render(<IntelligentUiPage spec={burnTrackerTemplateV1} data={data} context={context} />);
+    // The header sat flush against the card's left edge: the card dropped its side padding for the table.
+    const table = q('[data-block-id="table_expenses"]')!;
+    const head = table.querySelector('[data-block-head]')!;
+    expect(head.className.split(' ')).toContain('px-4');
+    expect(table.className.split(' ')).not.toContain('p-4');
+    const kpi = q('[data-block-id="kpi_month_spend"]')!;
+    expect(kpi.className.split(' ')).toContain('p-4');
+    expect(kpi.querySelector('[data-block-head]')!.className.split(' ')).not.toContain('px-4');
+    // A row count is metadata, not a machine fact: 12 text-3 in the sans face. A chart's total is a cost: mono.
+    expect(head.lastElementChild?.className).not.toContain('font-mono');
+    const total = q('[data-block-id="chart_by_category"] [data-block-head]')!.lastElementChild!;
+    expect(total.textContent).toMatch(/^₹[\d,]+$/);
+    expect(total.querySelector('.font-mono')?.textContent).toBe(total.textContent);
   });
 
   test('a deleted property shows a repair card instead of crashing, and offers replacements', async () => {

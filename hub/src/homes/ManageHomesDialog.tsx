@@ -10,9 +10,10 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { isMac } from '@/lib/keys';
 import type { HomeEnv } from './connection';
 import { switchHome, useHomeList } from './context';
-import { HostBadge, StatusDot } from './HomeBadge';
+import { homeLabel, HostBadge, StatusDot } from './HomeBadge';
 import type { HomeRegistry } from './registry';
 import { forgetHomeData, homeKeyPrefix } from './scope';
 import { forgetStagedExports } from '@/export/staging';
@@ -114,8 +115,8 @@ export function ManageHomesDialog({ open, onOpenChange, registry, env, statuses 
                   ) : (
                     <>
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium text-foreground">{home.name}</span>
-                        <HostBadge hostType={home.hostType} />
+                        <span className="truncate text-sm font-medium text-foreground">{homeLabel(home)}</span>
+                        <HostBadge hostType={home.hostType} label={homeLabel(home)} />
                       </div>
                       <div className="truncate text-xs text-subtle-foreground group-hover/home:text-muted-foreground">
                         {isRemote(home) ? (
@@ -123,7 +124,8 @@ export function ManageHomesDialog({ open, onOpenChange, registry, env, statuses 
                             <span className="font-mono">{home.endpointUrl}</span> · {AUTH_LABEL[home.authMode]}
                           </>
                         ) : (
-                          'This device'
+                          // Not a second name for it: what sets it apart from the homes below.
+                          'Works without a network'
                         )}
                       </div>
                     </>
@@ -163,7 +165,7 @@ export function ManageHomesDialog({ open, onOpenChange, registry, env, statuses 
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
         title={removing ? `Remove ${removing.name}?` : 'Remove home?'}
-        description="This forgets its address and token on this device. The server and its workspaces stay, and you can add it again."
+        description={`Only ${isMac ? 'this Mac' : 'this computer'} forgets how to reach it; the server and its workspaces stay.`}
         confirmLabel="Remove"
         destructive
         onConfirm={() => (removing ? remove(removing) : undefined)}

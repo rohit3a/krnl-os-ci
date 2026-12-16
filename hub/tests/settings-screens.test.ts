@@ -24,7 +24,7 @@ const dom = await vi.hoisted(async () => {
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
-const { settingsTabs } = await import('../src/pages/Settings');
+const { missingTabLine, settingsTabs, usesText } = await import('../src/pages/Settings');
 const { projectSettingsTabs } = await import('../src/pages/ProjectSettings');
 const { AutosaveInput, SAVED_MS, SettingsFrame, SettingsGroup, SettingsRow } =
   await import('../src/pages/SettingsSection');
@@ -56,6 +56,33 @@ test('a local workspace has Sharing in place of members and invite codes', () =>
   expect(keys(settingsTabs(as('owner'), true))).toEqual(['general', 'sharing', 'rules', 'agents', 'archive', 'export']);
   // Hosted, there is no Sharing tab: Members does that job.
   expect(keys(settingsTabs(as('owner'), false))).not.toContain('sharing');
+});
+
+test('a tab this workspace lacks says why, and a local one names no members or invites (principle 8, 6.6)', () => {
+  for (const key of ['members', 'codes']) {
+    const line = missingTabLine(key, as('owner'), true);
+    expect(line).toBe('This workspace is just you, so it has no such page');
+    expect(line).not.toMatch(/member|invite/i);
+  }
+  expect(missingTabLine('connectors', as('owner'), false)).toBe(
+    "Connectors run only in this computer's own home, not on a server",
+  );
+  expect(missingTabLine('connectors', as('member'), false)).toBe(
+    'Only an admin of this workspace can open these settings',
+  );
+  expect(missingTabLine('archive', as('member'), false)).toBe(
+    'Only an admin of this workspace can open these settings',
+  );
+  expect(missingTabLine('sharing', as('owner'), false)).toMatch(/^Sharing is for a workspace on one computer/);
+  expect(missingTabLine('nowhere', as('owner'), true)).toBe('This page does not exist');
+});
+
+test('an invite code says how often it was used, never a bare number', () => {
+  expect(usesText(0)).toBe('Not used yet');
+  expect(usesText(1)).toBe('Used once');
+  expect(usesText(4)).toBe('Used 4 times');
+  expect(usesText(0, 5)).toBe('Used 0 of 5');
+  expect(usesText(5, 5)).toBe('Used 5 of 5');
 });
 
 test('a member sees no admin tabs', () => {
@@ -108,7 +135,10 @@ test('an export says where it is and how far along', () => {
     waiting: false,
   };
   expect(percent(p)).toBe(35);
-  expect(describeExport(p)).toBe('Table 6 of 10, 1,200 rows so far');
+  expect(describeExport(p)).toBe('Table 6 of 10 · 1,200 rows so far');
+  // Never a comma after the table count, which read as one number: "Table 9 of 42, 265 rows" as 42,265.
+  expect(describeExport({ ...p, tableIndex: 8, tables: 42, rows: 265 })).toBe('Table 9 of 42 · 265 rows so far');
+  expect(describeExport({ ...p, rows: 1 })).toBe('Table 6 of 10 · 1 row so far');
   expect(percent({ ...p, phase: 'files', files: 4, filesDone: 2 })).toBe(83);
   expect(percent({ ...p, phase: 'done' })).toBe(100);
   expect(describeExport({ ...p, waiting: true })).toMatch(/pause/);
@@ -279,7 +309,9 @@ test('Escape while a save is on its way, then a refusal, sends that save once an
 test('a value from the server that lands during a save stays the base, so typing the saved value again saves it', async () => {
   let finish = () => {};
   let calls = 0;
-  const onSave = vi.fn((_: string) => (++calls === 1 ? new Promise<void>((done) => (finish = done)) : Promise.resolve()));
+  const onSave = vi.fn((_: string) =>
+    ++calls === 1 ? new Promise<void>((done) => (finish = done)) : Promise.resolve(),
+  );
   await act(() =>
     root.render(createElement(AutosaveInput, { 'id': 'n', 'value': 'Old', onSave, 'aria-label': 'Name' })),
   );
