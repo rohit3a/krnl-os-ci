@@ -4,6 +4,7 @@
 // messages in memory, and tells the client which queries a write changes. Writes can be held until the test lets them
 // run or refuses them, so the order of events is fixed and nothing waits on a clock. What the real server does with a message is tested
 // against it in convex/ and krnl/; tests/chat-sent-row-engine.test.ts keeps one end-to-end run on the legacy engine.
+import { makeFunctionReference } from 'convex/server';
 import { convexToJson, jsonToConvex, type JSONValue } from 'convex/values';
 import { act } from 'react';
 import { vi } from 'vitest';
@@ -208,6 +209,9 @@ export function chatServer() {
         channels: channels.filter((c) => !c.archivedAt),
         folders: [],
       }) as unknown as WorkspaceData,
+    /** Archive a channel, or restore it, as an owner in another browser would: the change reaches this one's queries. */
+    archive: (channelId: string, archived = true) =>
+      act(async () => void (await client.mutation(makeFunctionReference<'mutation'>('channels:setArchived'), { channelId, archived }))),
     /** Hold the answers to these writes until `release()`. */
     hold: (...paths: string[]) => paths.forEach((p) => holding.add(p)),
     /** How many answers are being held. */

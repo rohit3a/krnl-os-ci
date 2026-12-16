@@ -131,7 +131,7 @@ test('an archived channel says so, and an owner or admin restores it there, typi
     expect(chat.box()?.disabled).toBe(false);
   });
   await chat.type('Half written for design');
-  chat.server.channels.find((c) => c._id === design)!.archivedAt = chat.server.tick();
+  await chat.server.archive(design);
   // An inbox item about a message in it links here, as every link to the channel does.
   await chat.open(`${chat.base}/${design}`);
   expect(chat.host.textContent).toContain('This channel is archived');

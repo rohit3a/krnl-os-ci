@@ -51,9 +51,14 @@ afterEach(async () => {
 
 /** ChatView on the stand-in server, signed in as its owner. `trail` gives it the page's own header, as a route does.
  *  `entries` is the history it opens with, the last one current. */
-async function mount({ trail, entries }: { trail?: { label: string }[]; entries?: (s: ReturnType<typeof chatServer>) => string[] } = {}) {
+async function mount({
+  trail,
+  entries,
+  seed,
+}: { trail?: { label: string }[]; entries?: (s: ReturnType<typeof chatServer>) => string[]; seed?: (s: ReturnType<typeof chatServer>) => void } = {}) {
   const server = chatServer();
   const channelId = server.general;
+  seed?.(server);
   server.post(channelId, 'Earlier note');
   server.hold('messages:deliver');
   const host = document.createElement('div');
@@ -215,10 +220,13 @@ test('"Reply in thread" pressed as a message is sent says it waits, and opens it
 });
 
 test('a thread waiting for its message does not open over one opened since', async () => {
-  const chat = await mount();
-  const other = chat.server.post(chat.channelId, 'Other thread');
-  chat.server.post(chat.channelId, 'A reply', { parentId: other });
-  await chat.server.settle();
+  let other = '';
+  const chat = await mount({
+    seed: (s) => {
+      other = s.post(s.general, 'Other thread');
+      s.post(s.general, 'A reply', { parentId: other });
+    },
+  });
   await chat.send('Thread from here');
   await act(async () => chat.hover('Thread from here', 'Reply in thread').click());
   // Before it lands, the person opens another thread.
