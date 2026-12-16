@@ -15,17 +15,21 @@ type BlockUpdate = Parameters<DocumentEditor['updateBlock']>[1];
 const KIND: Record<string, { a: string; noun: string; short: string }> = {
   image: { a: 'an image', noun: 'Image', short: 'image' },
   video: { a: 'a video', noun: 'Video', short: 'video' },
-  audio: { a: 'a sound file', noun: 'Sound file', short: 'audio' },
+  audio: { a: 'an audio file', noun: 'Audio', short: 'audio' },
   file: { a: 'a file', noun: 'File', short: 'file' },
 };
-
 
 /**
  * An empty image, video, sound or file block's panel (F43): the app's own button to choose a file, never the
  * browser's "Choose File  No file chosen", and a field for a link. It opens under its block, and the blocks after
  * it move down while it is open, so it never covers them.
  */
-export function DocumentFilePanel({ blockId }: FilePanelProps) {
+export function DocumentFilePanel({ blockId, reserveRoom = true }: FilePanelProps & { reserveRoom?: boolean }) {
+  // A fresh panel for each block, so a half-typed link or an error never carries over to another one.
+  return <Panel key={blockId} blockId={blockId} reserveRoom={reserveRoom} />;
+}
+
+function Panel({ blockId, reserveRoom }: { blockId: string; reserveRoom: boolean }) {
   const editor = useBlockNoteEditor() as unknown as DocumentEditor;
   const block = editor.getBlock(blockId);
   const present = block !== undefined;
@@ -41,10 +45,9 @@ export function DocumentFilePanel({ blockId }: FilePanelProps) {
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const measure = () => setHeight(el.getBoundingClientRect().height);
-    measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(measure);
+    // A ResizeObserver reports the size it starts with too, so this also measures the panel once it opens.
+    const watch = new ResizeObserver(() => setHeight(el.getBoundingClientRect().height));
     watch.observe(el);
     return () => watch.disconnect();
     // The box first exists once the block does.
@@ -75,7 +78,7 @@ export function DocumentFilePanel({ blockId }: FilePanelProps) {
     const url = link.trim();
     if (!url || !editor.getBlock(blockId)) return;
     if (!WEB_LINK.test(url)) {
-      setFailed('Paste a link that starts with https://');
+      setFailed('Paste a link that starts with https:// or http://');
       return;
     }
     editor.updateBlock(blockId, { props: { name: filenameFromURL(url), url } } as BlockUpdate);
@@ -87,7 +90,7 @@ export function DocumentFilePanel({ blockId }: FilePanelProps) {
       data-slot="file-panel"
       className="flex w-80 max-w-full flex-col gap-3 rounded-lg bg-popover p-3 text-popover-foreground shadow-float"
     >
-      <style>{roomBelow(blockId, height)}</style>
+      {reserveRoom && <style>{roomBelow(blockId, height)}</style>}
       {canUpload && (
         <SegmentedControl
           block
@@ -106,7 +109,7 @@ export function DocumentFilePanel({ blockId }: FilePanelProps) {
       {tab === 'upload' ? (
         <>
           <Button variant="secondary" disabled={busy} aria-busy={busy} onClick={() => picker.current?.click()}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
+            {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Upload aria-hidden />}
             Choose {kind.short}
           </Button>
           <Input
