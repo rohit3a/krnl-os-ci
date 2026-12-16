@@ -82,17 +82,16 @@ export function ExportRow({ target, title, description, action }: { target: Targ
       <SettingsRow
         title={title}
         description={
-          view.saving || !view.download ? (
-            <span aria-live="polite" className="break-words">
-              Saving {view.name}, {size(view.size)}
-            </span>
-          ) : view.download.ok ? (
-            <span aria-live="polite" className="break-words">
-              {view.download.text}, {size(view.size)}
-            </span>
-          ) : (
+          view.download && !view.download.ok && !view.saving ? (
             <span role="alert" className="break-words text-danger-fg">
               {view.download.text}
+            </span>
+          ) : (
+            // Read out once: the live line holds only how the save went, so "Saving" is shown but never announced
+            // before it.
+            <span className="break-words">
+              {view.saving || !view.download ? `Saving ${view.name}, ${size(view.size)}` : null}
+              <span aria-live="polite">{view.saving || !view.download ? '' : `${view.download.text}, ${size(view.size)}`}</span>
             </span>
           )
         }

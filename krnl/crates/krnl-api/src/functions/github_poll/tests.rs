@@ -935,6 +935,37 @@ fn in_the_background_each_check_reads_those_waiting_longest_so_none_is_left_out(
 }
 
 #[test]
+fn a_clock_put_back_never_holds_the_checks_off_until_it_catches_up() {
+    let f = Fixture::desktop("clock-back");
+    let p = &f.device().poll;
+    let t0 = now_ms();
+    let ahead = t0 + 3.0 * 24.0 * 60.0 * MINUTES;
+    // A check three days ahead, then the clock is put back to now.
+    p.focus("main-0", true, ahead - MINUTES);
+    f.sweep(ahead);
+    f.asked();
+    // In front: each repository was due two minutes after that check, days from now. It is due now instead.
+    let next = f.sweep(t0);
+    assert!(!f.asked().is_empty(), "a repository due in the future held the check off");
+    assert_eq!(next, t0 + EVERY, "the next check is from now, not from three days ahead");
+    // In the background: the last check, days ahead, does not hold the half-hourly one off either.
+    p.focus("main-0", false, t0 - 20.0 * MINUTES);
+    f.sweep(ahead);
+    f.asked();
+    f.sweep(t0);
+    assert!(!f.asked().is_empty(), "a background check in the future held this one off");
+    assert_eq!(f.sweep(t0 + MINUTES), t0 + BACKGROUND_EVERY, "and the half hour counts from now");
+    assert!(f.asked().is_empty());
+    // A pause set three days ahead (offline, backing off) is stale too.
+    f.hub().queued.push(Err(Failure::Network("offline".into())));
+    p.focus("main-0", true, ahead);
+    assert_eq!(f.sweep(ahead), ahead + MINUTES);
+    f.asked();
+    f.sweep(t0 + 2.0 * MINUTES);
+    assert!(!f.asked().is_empty(), "a pause from three days ahead held the check off");
+}
+
+#[test]
 fn of_those_due_the_ones_waiting_longest_go_first() {
     let due = [(Some(5.0), "five"), (None, "new"), (Some(1.0), "one"), (Some(5.0), "five again"), (None, "new too")];
     assert_eq!(longest_waiting(due.into_iter(), 4), ["new", "new too", "one", "five"]);

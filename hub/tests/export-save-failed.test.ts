@@ -106,6 +106,21 @@ test('Download again saves once at a time, and says how it went when no row show
     .__TAURI_INTERNALS__.invoke;
   const begins = invoke.mock.calls.filter(([command]) => command === 'save_page_file_begin');
   expect(begins).toHaveLength(2); // the failed first save, and one Download again
-  expect(toastSuccess).toHaveBeenCalledWith('Saved w1 (2).zip to your Downloads folder');
+  expect(toastSuccess).toHaveBeenCalledWith(
+    'Saved w1 (2).zip to your Downloads folder',
+    expect.objectContaining({ action: expect.objectContaining({ label: 'Show file' }) }),
+  );
   expect(viewOf(key)).toEqual({ kind: 'idle', saved: null });
+});
+
+test('in a browser an export that finishes while no screen shows it is downloaded without a toast, as before', async () => {
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const clear = await exportWorkspace();
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(toastSuccess).not.toHaveBeenCalled();
+  expect(toastError).not.toHaveBeenCalled();
+  expect(clear).toHaveBeenCalledTimes(2); // the fresh start's, and once downloaded
+  expect(viewOf(key)).toEqual({ kind: 'idle', saved: null });
+  vi.unstubAllGlobals();
 });
