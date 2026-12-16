@@ -124,14 +124,22 @@ export { readableError } from '@/lib/errors';
 /**
  * The line a list shows under a hit's title (F11): its search snippet on one line, without the title said again.
  * When only the title matches, the server quotes the title and the text together, so the snippet opens with the
- * title. The blocks of a page come apart by a space. Empty when nothing but the title is left.
+ * title, and again when the page's first heading is its title. A channel's title has a `#` its text does not. The
+ * blocks of a page come apart by a space. Empty when nothing but the title is left.
  */
 export function hitPreview(title: string, snippet: string | undefined): string {
-  const line = (snippet ?? '').replace(/\s+/g, ' ').trim();
+  let line = (snippet ?? '').replace(/\s+/g, ' ').trim();
   const name = title.replace(/\s+/g, ' ').trim();
-  if (!name || line.slice(0, name.length).toLowerCase() !== name.toLowerCase()) return line;
-  const rest = line.slice(name.length);
-  return !rest || rest.startsWith(' ') ? rest.trim() : line;
+  const names = [...new Set([name, name.replace(/^#/, '')])].filter(Boolean);
+  for (let pass = 0; pass < 2; pass++) {
+    const found = names.find((n) => {
+      const rest = line.slice(n.length);
+      return line.slice(0, n.length).toLowerCase() === n.toLowerCase() && (!rest || rest.startsWith(' '));
+    });
+    if (!found) break;
+    line = line.slice(found.length).trim();
+  }
+  return line;
 }
 
 export type KnowledgeHit = {
