@@ -41,7 +41,7 @@ fn quoted_fields_indian_numbers_and_dates_are_read_and_inferred() {
     assert_eq!(types, ["number", "email", "date"]);
 }
 
-// TS: hub/shared/databaseCsv.ts:35-37. Number and Date.parse have different grammars.
+// TS: hub/shared/databaseCsv.ts inferredProperty. Signs and exponents are text; dates use Date.parse.
 #[test]
 fn column_inference_uses_javascript_number_and_date_grammars() {
     for (cell, ty) in [
@@ -49,7 +49,7 @@ fn column_inference_uses_javascript_number_and_date_grammars() {
         ("+-1", "text"),
         ("-+1", "text"),
         ("++1", "text"),
-        ("-1e-2", "number"),
+        ("-1e-2", "text"),
         ("2026-11-20T12:34+0530", "date"),
         ("2026-11-20T12:34-0530", "date"),
         ("2026-11-20T12:34+05:30", "date"),
@@ -101,4 +101,43 @@ fn a_long_line_of_quoted_cells_is_refused_quickly() {
 fn spaces_after_a_closing_quote_are_still_skipped() {
     let csv = read_csv("\"Name\"\u{a0} ,\"Age\"  \n\"Ann\" ,\"4\"").unwrap();
     assert_eq!(csv.headers, ["Name", "Age"]);
+}
+
+/// The same table as hub/tests/database-csv.test.ts: the column rule written down above
+/// `inferredProperty` in hub/shared/databaseCsv.ts. A phone number, a code with a leading zero or a
+/// value that only looks numeric stays text.
+#[test]
+fn a_column_is_a_number_only_when_nothing_is_lost() {
+    let none = Value::Null;
+    for (cells, ty, settings) in [
+        (vec!["+44 20 7946 0958"], "phone", none.clone()),
+        (vec!["+44 20 7946 0958", "020 7946 0958", "(020) 7946-0958"], "phone", none.clone()),
+        (vec!["007", "012"], "text", none.clone()),
+        (vec!["0123456789"], "text", none.clone()),
+        (vec!["1e5"], "text", none.clone()),
+        (vec!["0x1F"], "text", none.clone()),
+        (vec!["Infinity"], "text", none.clone()),
+        (vec!["1,5"], "text", none.clone()),
+        (vec!["7 000"], "text", none.clone()),
+        (vec!["+5"], "text", none.clone()),
+        (vec!["1234567890123456"], "text", none.clone()),
+        (vec!["123456789012345"], "number", none.clone()),
+        (vec!["1,200.50", "1200.50", "0", "-3", "0.25"], "number", none.clone()),
+        (vec!["1,25,000", "12,34,567"], "number", none.clone()),
+        (vec!["$4.50", "$1,200"], "number", json!({ "format": "currency", "currency": "$" })),
+        (vec!["₹ 500", "₹1,25,000"], "number", json!({ "format": "currency", "currency": "₹" })),
+        (vec!["$4.50", "6"], "number", none.clone()),
+        (vec!["$4.50", "₹6"], "text", none.clone()),
+        (vec!["50%", "12.5%"], "number", json!({ "format": "percent" })),
+        (vec!["50%", "0.5"], "text", none.clone()),
+        (vec!["", "  ", "12", ""], "number", none.clone()),
+        (vec!["", " "], "text", none.clone()),
+        (vec!["12", "15", "n/a"], "text", none.clone()),
+        (vec!["2026-10-08", "2026-10-09T10:00"], "date", none.clone()),
+        (vec!["20261008"], "number", none.clone()),
+    ] {
+        let property = inferred_property("Column", &cells, "p");
+        assert_eq!(property["type"], ty, "{cells:?}");
+        assert_eq!(property.get("settings").cloned().unwrap_or(Value::Null), settings, "{cells:?}");
+    }
 }
