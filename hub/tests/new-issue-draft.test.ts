@@ -71,7 +71,7 @@ const workspaceOf = (workspaceId: string, memberId: string) =>
   }) as unknown as WorkspaceData;
 
 const draft = (more: Partial<IssueDraft> = {}): IssueDraft => ({
-  savedAt: 1_000,
+  savedAt: Date.now(),
   projectId: 'p1',
   title: 'Book the venue',
   description: '',
