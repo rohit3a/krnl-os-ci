@@ -24,7 +24,15 @@ export function phoneHeaderItems({
     { id: 'copy-branch', label: 'Copy branch name', icon: GitBranch, onSelect: copyBranch },
     ...(run?.blocked ? [{ group: run.blocked }] : []),
     ...(run
-      ? [{ id: 'assign-agent', label: 'Assign agent', icon: Bot, disabled: run.blocked !== null, onSelect: run.onSelect }]
+      ? [
+          {
+            id: 'assign-agent',
+            label: 'Assign agent',
+            icon: Bot,
+            disabled: run.blocked !== null,
+            onSelect: run.onSelect,
+          },
+        ]
       : []),
     { separator: true },
   ];

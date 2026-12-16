@@ -978,7 +978,9 @@ describe('the store', () => {
       },
       query: async () => ({ held: [] }),
     };
-    expect(await takeDraft(prefix, 'y', 'b', (d) => d, broken)).toMatchObject({ draft: { title: 'No lock to ask for' } });
+    expect(await takeDraft(prefix, 'y', 'b', (d) => d, broken)).toMatchObject({
+      draft: { title: 'No lock to ask for' },
+    });
   });
 
   test('discarding removes a draft once: not while another dialog holds it, and not after it moved', async () => {

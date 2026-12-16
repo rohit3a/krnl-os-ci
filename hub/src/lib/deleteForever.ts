@@ -55,7 +55,9 @@ export function deleteWords(kind: DeleteTarget['kind'], name: string | undefined
   const forever = saysForever(kind, archived);
   const said = subject?.trim() ?? '';
   // A title of up to 300 characters would fill the question: past 80 it is cut, with an ellipsis.
-  const named = said ? `${name} “${said.length > SUBJECT_MAX ? `${said.slice(0, SUBJECT_MAX - 1).trimEnd()}…` : said}”` : name;
+  const named = said
+    ? `${name} “${said.length > SUBJECT_MAX ? `${said.slice(0, SUBJECT_MAX - 1).trimEnd()}…` : said}”`
+    : name;
   return {
     title:
       name === undefined

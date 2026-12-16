@@ -166,7 +166,6 @@ export function NewIssueDialog({
   const parentNow = useQuery(api.issues.get, open && parent ? { issueId: parent._id } : 'skip');
   const under = parentNow === null || (parentNow && parentNow.issue.projectId !== project) ? null : parent;
 
-
   // While open, this opening's draft is held, so another tab does not offer it (newIssueDraft.ts).
   useEffect(() => {
     if (open && prefix) return holdDraft(prefix, draftId);
@@ -324,7 +323,11 @@ export function NewIssueDialog({
     } catch {
       gone = 'elsewhere';
     }
-    setBand(gone === 'elsewhere' ? { kind: 'note', text: OPEN_ELSEWHERE } : { kind: 'undo', found: { ...found, draft: gone } });
+    setBand(
+      gone === 'elsewhere'
+        ? { kind: 'note', text: OPEN_ELSEWHERE }
+        : { kind: 'undo', found: { ...found, draft: gone } },
+    );
   };
   const undo = (found: KeptDraft) => {
     if (!prefix) return;
