@@ -5,7 +5,7 @@ import type { Id } from '../../convex/_generated/dataModel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDebounced } from '@/lib/useDebounced';
-import type { KnowledgeHit, KnowledgePage } from './document';
+import { hitPreview, type KnowledgeHit, type KnowledgePage } from './document';
 
 const SEARCH_PAUSE_MS = 250;
 
@@ -120,8 +120,10 @@ function PagePickerResults({
               >
                 <span className="min-w-0">
                   <span className="block break-words">{hit.title}</span>
-                  {hit.snippet && (
-                    <span className="line-clamp-1 block text-xs font-normal text-muted-foreground">{hit.snippet}</span>
+                  {hitPreview(hit.title, hit.snippet) && (
+                    <span className="line-clamp-1 block text-xs font-normal text-muted-foreground">
+                      {hitPreview(hit.title, hit.snippet)}
+                    </span>
                   )}
                 </span>
               </Button>

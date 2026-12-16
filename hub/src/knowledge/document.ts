@@ -121,6 +121,19 @@ export function parseImportedDocument(text: string, filename: string): ImportedD
 
 export { readableError } from '@/lib/errors';
 
+/**
+ * The line a list shows under a hit's title (F11): its search snippet on one line, without the title said again.
+ * When only the title matches, the server quotes the title and the text together, so the snippet opens with the
+ * title. The blocks of a page come apart by a space. Empty when nothing but the title is left.
+ */
+export function hitPreview(title: string, snippet: string | undefined): string {
+  const line = (snippet ?? '').replace(/\s+/g, ' ').trim();
+  const name = title.replace(/\s+/g, ' ').trim();
+  if (!name || line.slice(0, name.length).toLowerCase() !== name.toLowerCase()) return line;
+  const rest = line.slice(name.length);
+  return !rest || rest.startsWith(' ') ? rest.trim() : line;
+}
+
 export type KnowledgeHit = {
   type: 'doc' | 'message' | 'issue' | 'board' | 'row';
   id: string;
