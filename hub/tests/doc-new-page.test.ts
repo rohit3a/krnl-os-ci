@@ -3,12 +3,15 @@
 // "Page" and N made a page holding the Note template's two headings, and Enter put the caret at the start of the
 // first one, so the next sentence was joined to the heading ("…dark grounds.Notes").
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BlockNoteEditor } from '@blocknote/core';
 import { expect, test } from 'vitest';
 import { atlasDocumentSchema } from '../src/docs/databaseBlock';
 import { startBody } from '../src/docs/startBody';
 
-const source = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+// happy-dom replaces URL, so the path is built with Node's own helpers.
+const source = (path: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src', path), 'utf8');
 
 test('every way to make a page makes a blank one with docs.create; only a template page has sections', () => {
   const library = source('docs/DocsPage.tsx');
