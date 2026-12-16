@@ -38,20 +38,18 @@ vi.mock('../src/backend/react', () => ({
 vi.mock('../src/lib/reportError', () => ({ reportClientError: vi.fn() }));
 vi.mock('../src/hooks/use-mobile', () => ({ useIsMobile: () => true }));
 vi.mock('../src/components/texture/TextureField', () => ({ TextureField: () => null }));
-vi.mock('../src/shell/workspace', async (real) => {
-  const perms = { chat: 'edit', issues: 'edit', docs: 'edit', boards: 'edit', agents: 'edit' };
-  const w = {
-    workspace: { _id: 'w1', name: 'Verify' },
-    me: { _id: 'm1', kind: 'human', role: 'owner' },
-    perms,
-    projects: [{ project: { _id: 'p1', name: 'Launch', key: 'LAU', color: '#4f46e5' }, perms }],
-    channels: [],
-    folders: [],
-  };
-  return { ...(await real<typeof import('../src/shell/workspace')>()), useWorkspace: () => w };
-});
-
 const { IssuesPage } = await import('../src/issues/IssuesPage');
+const { WorkspaceContext } = await import('../src/shell/workspace');
+
+const perms = { chat: 'edit', issues: 'edit', docs: 'edit', boards: 'edit', agents: 'edit' };
+const workspace = {
+  workspace: { _id: 'w1', name: 'Verify' },
+  me: { _id: 'm1', kind: 'human', role: 'owner' },
+  perms,
+  projects: [{ project: { _id: 'p1', name: 'Launch', key: 'LAU', color: '#4f46e5' }, perms }],
+  channels: [],
+  folders: [],
+} as never;
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeAll(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
@@ -68,7 +66,15 @@ test('on a phone a row with no assignee reserves no avatar cell; one with an ass
       createElement(
         MemoryRouter,
         { initialEntries: ['/w/w1/p/p1/issues'] },
-        createElement(Routes, null, createElement(Route, { path: '/w/:workspaceId/p/:projectId/issues', element: createElement(IssuesPage) })),
+        createElement(
+          WorkspaceContext,
+          { value: workspace },
+          createElement(
+            Routes,
+            null,
+            createElement(Route, { path: '/w/:workspaceId/p/:projectId/issues', element: createElement(IssuesPage) }),
+          ),
+        ),
       ),
     ),
   );

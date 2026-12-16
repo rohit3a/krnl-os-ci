@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useConvex, useMutation } from 'convex/react';
 import { Tag, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -130,25 +130,39 @@ export function NewIssueDialog({
   }, [open, prefix, draftId, scan]);
 
   // Everything typed or picked is kept as it changes, until the issue is made or the draft discarded.
-  const draft = {
-    projectId: project,
+  useEffect(() => {
+    if (!open || !touched || !prefix) return;
+    saveDraft(prefix, draftId, {
+      savedAt: Date.now(),
+      projectId: project,
+      title,
+      description,
+      status,
+      priority,
+      assigneeId: assignee,
+      due,
+      folderId,
+      labels,
+      label,
+      parent,
+    });
+  }, [
+    open,
+    touched,
+    prefix,
+    draftId,
+    project,
     title,
     description,
     status,
     priority,
-    assigneeId: assignee,
+    assignee,
     due,
     folderId,
     labels,
     label,
     parent,
-  };
-  const kept = useRef(draft);
-  kept.current = draft;
-  const state = JSON.stringify(draft);
-  useEffect(() => {
-    if (open && touched && prefix) saveDraft(prefix, draftId, { ...kept.current, savedAt: Date.now() });
-  }, [open, touched, prefix, draftId, state]);
+  ]);
 
   /** Marks the form as written in, so it is kept from now on. */
   const edit =
@@ -222,7 +236,7 @@ export function NewIssueDialog({
         assigneeId: assignee ?? undefined,
         dueDate: due || undefined,
         labels: withTyped.length ? withTyped : undefined,
-        parentId: parent?._id as Id<'issues'> | undefined,
+        parentId: parent?._id,
       });
       toast.success(`${r.key} created`);
       // Made: its draft is done with. Creating more starts the next one clean, kept from its first key.
@@ -276,7 +290,7 @@ export function NewIssueDialog({
             <div
               role="status"
               data-slot="issue-draft-offer"
-              className="mx-5 mt-3 flex h-8 items-center gap-1 rounded-md bg-fill-hover pr-1 pl-3 text-sm"
+              className="mx-5 mt-4 flex h-8 items-center gap-1 rounded-md bg-fill-hover pr-1 pl-3 text-sm"
             >
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
                 Unsaved issue{elsewhere(offer) ? ` in ${elsewhere(offer)}` : ''}:{' '}
@@ -290,7 +304,7 @@ export function NewIssueDialog({
               </Button>
             </div>
           )}
-          <div className="flex flex-col px-5 pt-3">
+          <div className="flex flex-col px-5 pt-4">
             <label htmlFor="issue-title" className="sr-only">
               Title
             </label>
