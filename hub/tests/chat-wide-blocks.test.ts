@@ -36,9 +36,14 @@ test('code blocks are named groups, not landmarks, and a table that fits is only
 
 test('a block is a Tab stop only while its content is wider than it, measured again when an edit lengthens a line', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  let width = 400;
-  // happy-dom lays nothing out: the block is as wide as `width` says, in a 400 px message.
-  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => width });
+  // happy-dom lays nothing out: a block holding the long line is 900 px wide, any other 400, in a 400 px message.
+  const LONG = 'a line long enough to run past the edge of the message';
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.textContent?.includes(LONG) ? 900 : 400;
+    },
+  });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 400 });
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -49,10 +54,10 @@ test('a block is a Tab stop only while its content is wider than it, measured ag
   expect(blocks().every((b) => !b.hasAttribute('tabindex'))).toBe(true);
   expect(host.querySelectorAll('[role="group"]')).toHaveLength(2);
 
-  // The same blocks, one line now longer: the box keeps its size, so only the new content can say so.
-  width = 900;
-  await render(BODY.replace('const a = 1;', 'const a = "a line long enough to run past the edge of the message";'));
-  await vi.waitFor(() => expect(blocks().every((b) => b.getAttribute('tabindex') === '0')).toBe(true));
+  // The same blocks, a line in the first code block and a cell of the table now longer: the boxes keep their size,
+  // so only the new content can say so. The second code block is unchanged and stays out of the Tab order.
+  await render(BODY.replace('const a = 1;', `const a = "${LONG}";`).replace('| 1 | 2 |', `| ${LONG} | 2 |`));
+  await vi.waitFor(() => expect(blocks().map((b) => b.getAttribute('tabindex'))).toEqual(['0', null, '0']));
   // A table that scrolls is a named group, so a keyboard knows what it has stopped on.
   expect(host.querySelector('.scroll-box')?.getAttribute('role')).toBe('group');
   expect(host.querySelector('.scroll-box')?.getAttribute('aria-label')).toBe('Table');

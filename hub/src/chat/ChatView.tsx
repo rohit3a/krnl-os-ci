@@ -252,9 +252,15 @@ export function ChatView({
   const threadEntry = (location.state as { thread?: boolean } | null)?.thread === true;
   // Counts each thread opened or closed, so a thread waiting for its message to land does not open over a later one.
   const threadAsks = useRef(0);
+  // Set while going back from a thread, so a second tap on Back does not also leave the channel.
+  const leaving = useRef<string | null>(null);
   const openThread = (id: Id<'messages'> | null) => {
     threadAsks.current++;
-    if (isMobile && !id && threadEntry) return void navigate(-1);
+    if (isMobile && !id && threadEntry) {
+      if (leaving.current === location.key) return;
+      leaving.current = location.key;
+      return void navigate(-1);
+    }
     // A thread opened over another one takes its place in the history.
     const push = isMobile && !!id && !threadEntry && !threadId;
     setParams(
@@ -626,7 +632,7 @@ function Thread({ rootId, canPost, projectId, channelId }: { rootId: Id<'message
                 disabled={!canPost}
                 attach={{ channelId: t.root.message.channelId }}
                 draft={chatDraftKey(client.homeId, w.me._id, t.root.message.channelId, rootId)}
-                feed={sent ?? undefined}
+                feed={sent}
                 onSend={async (body, { files }) => {
                   try {
                     const sent = await send(withFiles({ channelId: t.root.message.channelId, body, parentId: rootId }, files));
