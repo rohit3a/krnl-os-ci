@@ -41,3 +41,22 @@ const TYPED: ReadonlySet<DeleteTarget['kind']> = new Set<DeleteTarget['kind']>([
 
 /** Whether deleting this kind for good asks for its name to be typed. */
 export const typesName = (kind: DeleteTarget['kind']) => TYPED.has(kind);
+
+/** Whether the question says "forever": against archiving, which everything but an issue has (a project is archived
+ *  before it can go). An issue has no archive, so deleting one is simply deleting it (spec 3.11, 10.8). */
+export const saysForever = (kind: DeleteTarget['kind'], archived = false) => archived || kind !== 'issue';
+
+/** The question's title, and its button. */
+export function deleteWords(kind: DeleteTarget['kind'], name: string | undefined, archived = false) {
+  const forever = saysForever(kind, archived);
+  return {
+    title: name === undefined ? (forever ? 'Delete forever' : `Delete ${NOUN[kind]}`) : forever ? `Delete “${name}” forever?` : `Delete ${name}?`,
+    button: forever ? 'Delete forever' : 'Delete',
+    done: forever ? `${name} is deleted for good` : `${name} deleted`,
+  };
+}
+
+/** "3 pages, 2 boards and 1 file": a list said as one sentence says it. */
+export function inWords(parts: readonly string[]) {
+  return parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
